@@ -315,13 +315,36 @@ pub fn classify_open_error(err: &str) -> &'static str {
 /// Desktop notification over org.freedesktop.Notifications with a "Retry"
 /// action. Runs on its own thread; failures are logged and ignored (the
 /// in-app toast is the primary channel). `on_retry` runs if the user clicks
-/// the action.
+/// the action. The thread ends when the server reports the notification
+/// closed (expired, dismissed or clicked), so repeated fallbacks do not pile
+/// up blocked threads and D-Bus connections.
 pub fn notify_fallback(summary: String, body: String, on_retry: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         if let Err(e) = notify_blocking(&summary, &body, on_retry) {
             log::warn!("[audio] desktop notification failed: {e}");
         }
     });
+}
+
+/// What a Notifications signal means for the notification `id` we sent.
+#[derive(Debug, PartialEq)]
+enum NotifySignal {
+    Retry,
+    Closed,
+    Other,
+}
+
+fn classify_notify_signal(member: &str, nid: u32, action: Option<&str>, id: u32) -> NotifySignal {
+    if nid != id {
+        return NotifySignal::Other;
+    }
+    match (member, action) {
+        ("ActionInvoked", Some("retry")) => NotifySignal::Retry,
+        // A spec-compliant server always sends this once the notification
+        // expires, is dismissed or an action was used.
+        ("NotificationClosed", _) => NotifySignal::Closed,
+        _ => NotifySignal::Other,
+    }
 }
 
 fn notify_blocking(
@@ -348,8 +371,10 @@ fn notify_blocking(
         Value::from("io.github.technomagniaque.dsone"),
     );
     let actions = vec!["retry", "Retry exclusive"];
-    // Subscribe before sending so a fast click is not missed.
-    let mut signals = proxy.receive_signal("ActionInvoked")?;
+    // Subscribe before sending so a fast click is not missed. Both
+    // ActionInvoked and NotificationClosed are needed: listening to the
+    // first only, the loop never ended when the notification just expired.
+    let signals = proxy.receive_all_signals()?;
     let id: u32 = proxy.call(
         "Notify",
         &(
@@ -363,20 +388,28 @@ fn notify_blocking(
             10_000i32,
         ),
     )?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    // The blocking iterator has no timeout; the notification expires well
-    // before the deadline on every server we know of, and a CloseNotification
-    // ends the wait through the server closing it. Bound it anyway by checking
-    // the clock between signals.
-    for msg in signals.by_ref() {
-        if std::time::Instant::now() > deadline {
-            break;
-        }
-        if let Ok((nid, action)) = msg.body().deserialize::<(u32, String)>() {
-            if nid == id && action == "retry" {
+    for msg in signals {
+        let header = msg.header();
+        let member = header.member().map(|m| m.as_str().to_string());
+        let Some(member) = member else { continue };
+        let (nid, action) = match member.as_str() {
+            "ActionInvoked" => match msg.body().deserialize::<(u32, String)>() {
+                Ok((nid, action)) => (nid, Some(action)),
+                Err(_) => continue,
+            },
+            "NotificationClosed" => match msg.body().deserialize::<(u32, u32)>() {
+                Ok((nid, _reason)) => (nid, None),
+                Err(_) => continue,
+            },
+            _ => continue,
+        };
+        match classify_notify_signal(&member, nid, action.as_deref(), id) {
+            NotifySignal::Retry => {
                 on_retry();
                 break;
             }
+            NotifySignal::Closed => break,
+            NotifySignal::Other => {}
         }
     }
     Ok(())
@@ -416,6 +449,26 @@ mod tests {
         let c: AudioOutputConfig = serde_json::from_str(r#"{"onFailure":"retryOnce"}"#).unwrap();
         assert_eq!(c.on_failure, FailurePolicy::RetryOnce);
         assert_eq!(c.alsa_buffer_ms, 500);
+    }
+
+    #[test]
+    fn notify_signals_end_the_wait_only_for_our_notification() {
+        assert_eq!(
+            classify_notify_signal("ActionInvoked", 7, Some("retry"), 7),
+            NotifySignal::Retry
+        );
+        assert_eq!(
+            classify_notify_signal("NotificationClosed", 7, None, 7),
+            NotifySignal::Closed
+        );
+        assert_eq!(
+            classify_notify_signal("NotificationClosed", 8, None, 7),
+            NotifySignal::Other
+        );
+        assert_eq!(
+            classify_notify_signal("ActionInvoked", 7, Some("default"), 7),
+            NotifySignal::Other
+        );
     }
 
     #[test]
