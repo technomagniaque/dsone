@@ -143,13 +143,20 @@ pub fn parse_content_range(h: &str) -> Option<(u64, Option<u64>)> {
 
 /// Keep only the bytes of `data` inside the client's window: drop `skip`
 /// leading bytes first, then cap at `remaining`. Both are updated.
-pub fn window(data: &[u8], skip: &mut u64, remaining: &mut u64) -> Vec<u8> {
+///
+/// Takes the decrypted buffer by value and trims it in place: in the
+/// steady state (no skip left, window not reached) the bytes are handed on
+/// without a second copy of the whole stream.
+pub fn window(mut data: Vec<u8>, skip: &mut u64, remaining: &mut u64) -> Vec<u8> {
     let s = (*skip).min(data.len() as u64) as usize;
     *skip -= s as u64;
-    let rest = &data[s..];
-    let n = (*remaining).min(rest.len() as u64) as usize;
+    if s > 0 {
+        data.drain(..s);
+    }
+    let n = (*remaining).min(data.len() as u64) as usize;
     *remaining -= n as u64;
-    rest[..n].to_vec()
+    data.truncate(n);
+    data
 }
 
 fn token_matches(a: &str, b: &str) -> bool {
@@ -402,7 +409,7 @@ async fn next_piece(mut st: BodyState) -> Option<(Result<Bytes, std::io::Error>,
                 }
             }
         }
-        let out = window(&produced, &mut st.skip, &mut st.remaining);
+        let out = window(produced, &mut st.skip, &mut st.remaining);
         if !out.is_empty() {
             return Some((Ok(Bytes::from(out)), st));
         }
@@ -470,10 +477,10 @@ mod tests {
     fn deezer_window_trims_leading_and_caps() {
         let data: Vec<u8> = (0..100).collect();
         let (mut skip, mut rem) = (30, 50);
-        let a = window(&data[..20], &mut skip, &mut rem);
+        let a = window(data[..20].to_vec(), &mut skip, &mut rem);
         assert!(a.is_empty());
         assert_eq!((skip, rem), (10, 50));
-        let b = window(&data[20..], &mut skip, &mut rem);
+        let b = window(data[20..].to_vec(), &mut skip, &mut rem);
         assert_eq!(b, (30..80).collect::<Vec<u8>>());
         assert_eq!((skip, rem), (0, 0));
     }
@@ -501,9 +508,9 @@ mod tests {
             let (mut skip, mut rem) = (start - aligned, end + 1 - start);
             let mut out = Vec::new();
             for piece in enc[aligned as usize..].chunks(1500) {
-                out.extend(window(&dec.feed(piece), &mut skip, &mut rem));
+                out.extend(window(dec.feed(piece), &mut skip, &mut rem));
             }
-            out.extend(window(&dec.finish(), &mut skip, &mut rem));
+            out.extend(window(dec.finish(), &mut skip, &mut rem));
             assert_eq!(out, plain[s..=e], "range {s}-{e}");
         }
     }
