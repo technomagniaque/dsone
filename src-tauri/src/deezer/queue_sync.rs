@@ -24,14 +24,23 @@ pub const PIPE_URL: &str = "https://pipe.deezer.com/api";
 const DEEZER_ORIGIN: &str = "https://www.deezer.com";
 const MAX_SYNC_TRACKS: usize = 500;
 
-const QUEUE_FRAGMENTS: &str = r#"
-fragment QueueFragment on QueueChunk {
+// GraphQL fragments shared by the operations below. Macros (not consts) so
+// `concat!` can splice them into each document at compile time; the
+// documents are byte-identical to the ones the official clients send.
+macro_rules! queue_fragment {
+    () => {
+        r#"fragment QueueFragment on QueueChunk {
   id
   contexts { id content }
   queueMetadata { queueId chunkMetadataList { id } }
   mediaList { id type contextId localQueueItemId }
+}"#
+    };
 }
-fragment QueueStateFragment on QueueState {
+
+macro_rules! queue_state_fragment {
+    () => {
+        r#"fragment QueueStateFragment on QueueState {
   position
   repeatMode
   version
@@ -39,10 +48,12 @@ fragment QueueStateFragment on QueueState {
   queueConfiguration
   originalQueue { __typename ...QueueFragment }
   queue { __typename ...QueueFragment }
+}"#
+    };
 }
-"#;
 
-const QUERY_QUEUE_STATE: &str = r#"query KmpQsQueueState {
+const QUERY_QUEUE_STATE: &str = concat!(
+    r#"query KmpQsQueueState {
   me {
     lastKnownQueueState {
       __typename
@@ -50,36 +61,25 @@ const QUERY_QUEUE_STATE: &str = r#"query KmpQsQueueState {
     }
   }
 }
-fragment QueueFragment on QueueChunk {
-  id
-  contexts { id content }
-  queueMetadata { queueId chunkMetadataList { id } }
-  mediaList { id type contextId localQueueItemId }
-}
-fragment QueueStateFragment on QueueState {
-  position
-  repeatMode
-  version
-  lastClientDetails { userAgent localQueueID locallyUpdatedAt }
-  queueConfiguration
-  originalQueue { __typename ...QueueFragment }
-  queue { __typename ...QueueFragment }
-}"#;
+"#,
+    queue_fragment!(),
+    "\n",
+    queue_state_fragment!()
+);
 
-const QUERY_QUEUE_CHUNKS: &str = r#"query KmpQsQueueChunkList($chunkId: [ID!]!, $queueId: ID!) {
+const QUERY_QUEUE_CHUNKS: &str = concat!(
+    r#"query KmpQsQueueChunkList($chunkId: [ID!]!, $queueId: ID!) {
   queueChunksByIds(chunksIds: $chunkId, queueId: $queueId) {
     __typename
     ...QueueFragment
   }
 }
-fragment QueueFragment on QueueChunk {
-  id
-  contexts { id content }
-  queueMetadata { queueId chunkMetadataList { id } }
-  mediaList { id type contextId localQueueItemId }
-}"#;
+"#,
+    queue_fragment!()
+);
 
-const MUTATION_PUSH_QUEUE: &str = r#"mutation KmpQsPushQueueState(
+const MUTATION_PUSH_QUEUE: &str = concat!(
+    r#"mutation KmpQsPushQueueState(
   $clientDetails: PushQueueStateClientDetailsInput!,
   $mediaList: [PushQueueMediaInput!]!,
   $context: [PushQueueContextInput!]!,
@@ -105,21 +105,11 @@ const MUTATION_PUSH_QUEUE: &str = r#"mutation KmpQsPushQueueState(
     }
   }
 }
-fragment QueueFragment on QueueChunk {
-  id
-  contexts { id content }
-  queueMetadata { queueId chunkMetadataList { id } }
-  mediaList { id type contextId localQueueItemId }
-}
-fragment QueueStateFragment on QueueState {
-  position
-  repeatMode
-  version
-  lastClientDetails { userAgent localQueueID locallyUpdatedAt }
-  queueConfiguration
-  originalQueue { __typename ...QueueFragment }
-  queue { __typename ...QueueFragment }
-}"#;
+"#,
+    queue_fragment!(),
+    "\n",
+    queue_state_fragment!()
+);
 
 /// Cached Pipe JWT token. Debug redacts the raw JWT string.
 #[derive(Clone)]
@@ -834,12 +824,26 @@ pub async fn push_queue_state(
     })
 }
 
-// Unused constant kept as reference for schema maintenance.
-const _: &str = QUEUE_FRAGMENTS;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphql_documents_define_each_used_fragment_once() {
+        for (doc, state) in [
+            (QUERY_QUEUE_STATE, true),
+            (QUERY_QUEUE_CHUNKS, false),
+            (MUTATION_PUSH_QUEUE, true),
+        ] {
+            assert_eq!(doc.matches("fragment QueueFragment on").count(), 1);
+            assert_eq!(
+                doc.matches("fragment QueueStateFragment on").count(),
+                usize::from(state)
+            );
+        }
+        assert!(QUERY_QUEUE_STATE.starts_with("query KmpQsQueueState {"));
+        assert!(MUTATION_PUSH_QUEUE.ends_with("queue { __typename ...QueueFragment }\n}"));
+    }
 
     #[test]
     fn jwt_exp_decodes_base64url_payload() {
