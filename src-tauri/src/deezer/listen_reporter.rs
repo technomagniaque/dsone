@@ -132,6 +132,14 @@ pub fn build_log_listen_body(params: Option<Value>, next_track_id: Option<u64>) 
     Value::Object(body)
 }
 
+/// Whether `cur` is the listen a gapless advance to `incoming` closes: any
+/// listen when the incoming track is unknown, else only one of another
+/// track. (A repeat-one advance onto the same id is closed by the
+/// `notify_track_started` that follows it, which reports the predecessor.)
+fn is_outgoing(cur: &ActiveListen, incoming: Option<u64>) -> bool {
+    incoming != Some(cur.track_id)
+}
+
 fn is_radio_context(ctx_type: &str) -> bool {
     matches!(ctx_type, "flow" | "radio_page")
 }
@@ -228,7 +236,8 @@ impl DeezerListenReporter {
                         "[deezer-listen] reported ({log_summary}, next={next_id:?})"
                     ),
                     Err(e) => log::warn!(
-                        "[deezer-listen] log.listen failed ({log_summary}, next={next_id:?}): {e}"
+                        "[deezer-listen] log.listen failed ({log_summary}, next={next_id:?}): {}",
+                        e.log_safe()
                     ),
                 }
             });
@@ -294,7 +303,10 @@ impl DeezerListenReporter {
             Ok(()) => log::info!(
                 "[deezer-listen] 30s milestone reported (track={tid} lt={lt}s ctx={ctx} fmt={fmt})"
             ),
-            Err(e) => log::warn!("[deezer-listen] 30s milestone failed (track={tid}): {e}"),
+            Err(e) => log::warn!(
+                "[deezer-listen] 30s milestone failed (track={tid}): {}",
+                e.log_safe()
+            ),
         }
     }
 
@@ -316,14 +328,32 @@ impl DeezerListenReporter {
         }
     }
 
-    /// Called on natural end-of-track, gapless advance, explicit stop, or app exit.
+    /// Called on natural end-of-track, explicit stop, or app exit.
     pub async fn finish_active(&self, reason: &'static str) {
+        self.finish_outgoing(reason, None).await;
+    }
+
+    /// Gapless advance: close the listen of the track that just ended.
+    ///
+    /// `incoming_track_id` is the track the pipeline advanced to. The backend
+    /// `track-advanced` listener and the frontend's `notify_track_started`
+    /// for that track race each other; when `notify_track_started` wins, the
+    /// active listen already is the incoming track (its predecessor was
+    /// reported there), and finishing it here would send a 0 s final report
+    /// for the new track and lose its real listen.
+    pub async fn finish_outgoing(&self, reason: &'static str, incoming_track_id: Option<u64>) {
         if !self.deezer.is_logged_in() {
             *self.active.lock().await = None;
             return;
         }
         let payload = {
             let mut guard = self.active.lock().await;
+            if !guard
+                .as_ref()
+                .is_some_and(|cur| is_outgoing(cur, incoming_track_id))
+            {
+                return;
+            }
             let Some(mut cur) = guard.take() else {
                 return;
             };
@@ -349,7 +379,10 @@ impl DeezerListenReporter {
             Ok(()) => log::info!(
                 "[deezer-listen] final ({reason}) reported (track={tid} lt={lt}s ctx={ctx} fmt={fmt})"
             ),
-            Err(e) => log::warn!("[deezer-listen] final ({reason}) failed (track={tid}): {e}"),
+            Err(e) => log::warn!(
+                "[deezer-listen] final ({reason}) failed (track={tid}): {}",
+                e.log_safe()
+            ),
         }
     }
 }
@@ -407,5 +440,11 @@ mod tests {
         assert_eq!(p["is_shuffle"], true);
         assert_eq!(p["repeat_type"], "repeat_all");
         assert_eq!(p["ctxt"]["t"], "flow");
+
+        // A gapless advance closes the previous track, never the incoming one
+        // that `notify_track_started` may already have made active.
+        assert!(is_outgoing(&s, Some(100)));
+        assert!(is_outgoing(&s, None));
+        assert!(!is_outgoing(&s, Some(99)));
     }
 }

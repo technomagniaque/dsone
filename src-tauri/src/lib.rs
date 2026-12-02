@@ -863,8 +863,9 @@ pub fn run() {
                     // Store this track's replay gain / peak so a live volume-normalization
                     // toggle is correct. Absent (null/NaN) → store NaN (→ unity gain).
                     // Payload: { trackId, qid, replayGain, peakAmplitude }.
-                    let (rg, peak) = serde_json::from_str::<serde_json::Value>(event.payload())
-                        .ok()
+                    let payload = serde_json::from_str::<serde_json::Value>(event.payload()).ok();
+                    let (rg, peak) = payload
+                        .as_ref()
                         .map(|v| {
                             (
                                 v.get("replayGain")
@@ -876,6 +877,10 @@ pub fn run() {
                             )
                         })
                         .unwrap_or((f64::NAN, f64::NAN));
+                    let incoming_track_id = payload
+                        .as_ref()
+                        .and_then(|v| v.get("trackId"))
+                        .and_then(|x| x.as_u64());
                     let st = handle.state::<AppState>();
                     st.last_replay_gain
                         .store(rg.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -887,7 +892,10 @@ pub fn run() {
                         let state = handle.state::<AppState>();
                         state.scrobble_manager.try_scrobble_finished().await;
                         state.tidal_reporter.try_finish().await;
-                        state.deezer_reporter.finish_active("finished").await;
+                        state
+                            .deezer_reporter
+                            .finish_outgoing("finished", incoming_track_id)
+                            .await;
                     });
                 });
             }
