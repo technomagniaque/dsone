@@ -423,23 +423,55 @@ impl DeezerClient {
         };
         let plain = serde_json::to_vec(&json!({ "arl": arl }))?;
         let enc = crypto.encrypt(&plain)?;
-        std::fs::write(&self.session_path, enc)?;
+        // Created 0600 from the first byte (no window with the umask's
+        // mode), and tightened if an older file had wider permissions.
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&self.session_path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.session_path, std::fs::Permissions::from_mode(0o600))?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
+        std::io::Write::write_all(&mut f, &enc)?;
+        f.sync_all()?;
         Ok(())
     }
 
     fn load_arl(&self) -> Option<String> {
-        let data = std::fs::read(&self.session_path).ok()?;
+        let data = match std::fs::read(&self.session_path) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                log::warn!("[deezer] cannot read stored session: {e}");
+                return None;
+            }
+        };
         if !crate::crypto::is_encrypted(&data) {
             // Only ever written encrypted; anything else is not ours.
+            log::warn!("[deezer] stored session is not in the encrypted format; ignoring it");
             return None;
         }
-        let plain = self.crypto.as_ref()?.decrypt(&data).ok()?;
-        let v: Value = serde_json::from_slice(&plain).ok()?;
+        let plain = match self.crypto.as_ref()?.decrypt(&data) {
+            Ok(p) => p,
+            Err(e) => {
+                // Usually a keyring key that changed: sign-in is needed again.
+                log::warn!("[deezer] cannot decrypt stored session ({e}); sign in again");
+                return None;
+            }
+        };
+        let v: Value = match serde_json::from_slice(&plain) {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("[deezer] stored session is unreadable: {e}");
+                return None;
+            }
+        };
         models::text(&v, "arl")
     }
 
