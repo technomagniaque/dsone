@@ -1069,48 +1069,6 @@ impl DeezerClient {
         Ok(models::gw_tracks(&list))
     }
 
-    /// Report a played Deezer track via `log.listen` so Deezer's listening
-    /// history, Flow recommendations, and Android recently-played stay in sync.
-    pub async fn log_listen(
-        &self,
-        track_id: u64,
-        listened_secs: u64,
-        format: &str,
-        is_shuffle: bool,
-        repeat_mode: u8,
-        context_id: Option<&str>,
-        context_type: Option<&str>,
-    ) -> Result<(), SoneError> {
-        if !self.is_logged_in() {
-            return Ok(());
-        }
-        let mut params = json!({
-            "media": {
-                "id": track_id.to_string(),
-                "type": "song",
-                "format": format,
-            },
-            "type": 0,
-            "stat": { "seek": 0, "pause": 0, "sync": 0 },
-            "lt": listened_secs,
-            "ctxt": {
-                "id": context_id.unwrap_or("0"),
-                "t": context_type.unwrap_or("playlist_page"),
-            },
-            "dev": { "v": "7.1.140", "t": 0 },
-            "ts_listen": crate::now_secs(),
-            "is_shuffle": is_shuffle,
-            "stream_id": uuid::Uuid::new_v4().to_string(),
-        });
-        match repeat_mode {
-            1 => params["repeat_type"] = json!("repeat_all"),
-            2 => params["repeat_type"] = json!("repeat_one"),
-            _ => {}
-        }
-        self.gw("log.listen", json!({ "params": params })).await?;
-        Ok(())
-    }
-
     /// Low-level `log.listen` sender used by `DeezerListenReporter`.
     pub async fn send_log_listen_raw(&self, body: Value) -> Result<(), SoneError> {
         if !self.is_logged_in() {

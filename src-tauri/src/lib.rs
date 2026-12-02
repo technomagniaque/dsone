@@ -1151,7 +1151,6 @@ pub fn run() {
             commands::deezer::deezer_pull_cloud_queue,
             commands::deezer::deezer_push_cloud_queue,
             commands::deezer::deezer_get_history,
-            commands::deezer::deezer_log_listen,
             commands::deezer::deezer_get_lyrics,
             commands::deezer::deezer_get_track_credits,
             commands::deezer::play_deezer_track,

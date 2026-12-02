@@ -508,32 +508,6 @@ pub async fn deezer_get_history(
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub async fn deezer_log_listen(
-    state: State<'_, AppState>,
-    track_id: u64,
-    listened_secs: u64,
-    format: Option<String>,
-    is_shuffle: Option<bool>,
-    repeat_mode: Option<u8>,
-    context_id: Option<String>,
-    context_type: Option<String>,
-) -> Result<(), SoneError> {
-    let fmt = format.unwrap_or_else(|| state.deezer.quality().as_str().to_string());
-    state
-        .deezer
-        .log_listen(
-            track_id,
-            listened_secs,
-            &fmt,
-            is_shuffle.unwrap_or(false),
-            repeat_mode.unwrap_or(0),
-            context_id.as_deref(),
-            context_type.as_deref(),
-        )
-        .await
-}
-
-#[tauri::command(rename_all = "camelCase")]
 pub async fn deezer_get_lyrics(
     state: State<'_, AppState>,
     track_id: u64,
