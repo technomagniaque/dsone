@@ -994,15 +994,20 @@ impl DeezerClient {
 
     /// Pull the synchronized Cloud Queue state from Deezer's Pipe GraphQL API
     /// (shared with Deezer Android, iOS, Web and Desktop) and hydrate the tracks.
+    ///
+    /// `known_version`: the version the caller already shows. When the cloud
+    /// still holds it, `Ok(None)` is returned before any extra chunk fetch or
+    /// track hydration (the background poll runs every 12 s while paused).
     pub async fn pull_cloud_queue(
         &self,
+        known_version: Option<&str>,
     ) -> Result<Option<queue_sync::DzCloudQueueState>, SoneError> {
         let mut jwt = self.pipe_jwt().await?;
-        let raw = match queue_sync::pull_raw_queue(&self.http, &jwt.token).await {
+        let raw = match queue_sync::pull_raw_queue(&self.http, &jwt.token, known_version).await {
             Err(SoneError::NotAuthenticated) => {
                 self.invalidate_pipe_jwt();
                 jwt = self.pipe_jwt().await?;
-                queue_sync::pull_raw_queue(&self.http, &jwt.token).await?
+                queue_sync::pull_raw_queue(&self.http, &jwt.token, known_version).await?
             }
             other => other?,
         };

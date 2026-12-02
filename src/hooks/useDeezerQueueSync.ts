@@ -34,7 +34,11 @@ import type { Track } from "../types";
 type JotaiStore = ReturnType<typeof useStore>;
 
 /** Fingerprint of the active Deezer queue state to avoid redundant cloud pushes
- *  and prevent echoing back a state we just pulled from another device. */
+ *  and prevent echoing back a state we just pulled from another device.
+ *  Built from exactly what a push sends (`collectDeezerQueue`: at most 50
+ *  history items, position of the active item itself), so it neither grows
+ *  with the whole session history nor misplaces a track that is also in
+ *  the history. */
 export function buildQueueSignature(
   history: Track[],
   current: Track | null,
@@ -42,11 +46,9 @@ export function buildQueueSignature(
   repeat: number,
   shuffle: boolean,
 ): string | null {
-  if (!current || !isDeezer(current)) return null;
-  const full = [...history, current, ...upcoming].filter(isDeezer);
-  const pos = full.findIndex((t) => t._qid === current._qid || t.id === current.id);
-  const ids = full.map((t) => t.id).join(",");
-  return `${pos}:${repeat}:${shuffle ? 1 : 0}:${ids}`;
+  const collected = collectDeezerQueue(history, current, upcoming);
+  if (!collected) return null;
+  return `${collected.position}:${repeat}:${shuffle ? 1 : 0}:${collected.trackIds.join(",")}`;
 }
 
 /** Extract the ordered Deezer track IDs and current index from SONE's split
@@ -87,7 +89,9 @@ export function applyDeezerCloudQueue(
   if (!store.get(isPlayingAtom) && prevTrack && prevTrack.id !== active.id) {
     // Reset any paused GStreamer pipeline so pressing Play loads the newly
     // synced phone track instead of resuming the previous local track.
-    invoke("stop_track").catch(() => {});
+    invoke("stop_track").catch((err) =>
+      console.warn("[deezer-sync] could not stop the previous track:", err),
+    );
   }
   store.set(historyAtom, before);
   store.set(currentTrackAtom, active);
@@ -257,10 +261,11 @@ export function useDeezerQueueSync() {
       lastPullCheckRef.current = now;
 
       try {
-        const cloud = await deezerPullCloudQueue();
-        if (!cloud || !cloud.tracks.length) return;
         const prev = store.get(deezerQueueSyncStatusAtom);
-        // Ignore if this exact cloud version is already loaded (or was pushed by us).
+        // The backend answers null without hydrating any track while the
+        // cloud still holds the version already loaded (or pushed by us).
+        const cloud = await deezerPullCloudQueue(prev.version);
+        if (!cloud || !cloud.tracks.length) return;
         if (prev.version && cloud.version && prev.version === cloud.version) {
           return;
         }
@@ -354,12 +359,15 @@ export function useDeezerQueueSync() {
             lastSyncedAt: Date.now(),
             syncing: false,
             lastSource: "dsone",
+            lastError: null,
           });
         })
         .catch((err) => {
-          // Allow retry on the next state change.
+          // Allow retry on the next state change, and show why it failed.
           lastSyncedSigRef.current = null;
-          console.debug("[deezer-sync] background push failed:", err);
+          const msg = err instanceof Error ? err.message : String(err);
+          store.set(deezerQueueSyncStatusAtom, (s) => ({ ...s, lastError: msg }));
+          console.warn("[deezer-sync] background push failed:", err);
         });
     }, 1500);
 

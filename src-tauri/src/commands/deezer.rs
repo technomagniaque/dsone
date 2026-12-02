@@ -484,11 +484,17 @@ pub async fn set_next_deezer_track(
 // Cloud Queue sync (Android <-> dsone), listening history, lyrics & credits
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+/// `known_version`: the cloud version the frontend already has; when the
+/// cloud still holds it the answer is `None` without hydrating any track.
+#[tauri::command(rename_all = "camelCase")]
 pub async fn deezer_pull_cloud_queue(
     state: State<'_, AppState>,
+    known_version: Option<String>,
 ) -> Result<Option<crate::deezer::queue_sync::DzCloudQueueState>, SoneError> {
-    state.deezer.pull_cloud_queue().await
+    state
+        .deezer
+        .pull_cloud_queue(known_version.as_deref().filter(|v| !v.is_empty()))
+        .await
 }
 
 #[tauri::command(rename_all = "camelCase")]

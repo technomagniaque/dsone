@@ -508,29 +508,43 @@ pub fn parse_queue_state(data: &Value) -> Option<ParsedCloudQueue> {
 }
 
 /// Pull the latest cloud queue state (including extra chunks if needed).
+/// `known_version`: when the cloud still holds this version, `Ok(None)` is
+/// returned before the extra chunks are fetched.
 pub async fn pull_raw_queue(
     http: &Http,
     jwt: &str,
+    known_version: Option<&str>,
 ) -> Result<Option<ParsedCloudQueue>, SoneError> {
     let data = pipe_graphql(http, jwt, "KmpQsQueueState", QUERY_QUEUE_STATE, json!({})).await?;
     let Some(mut parsed) = parse_queue_state(&data) else {
         return Ok(None);
     };
+    if known_version.is_some_and(|v| v == parsed.version) {
+        log::debug!("[deezer-sync] cloud queue unchanged (version={})", parsed.version);
+        return Ok(None);
+    }
 
     // If the queue spans multiple chunks and we haven't hit MAX_SYNC_TRACKS, fetch
     // the remaining chunks in order so large playlists/queues resume accurately.
     if !parsed.extra_chunk_ids.is_empty() && parsed.track_ids.len() < MAX_SYNC_TRACKS {
         if let Some(queue_id) = parsed.queue_id.clone() {
             let chunk_ids: Vec<String> = parsed.extra_chunk_ids.iter().take(10).cloned().collect();
-            if let Ok(chunks_data) = pipe_graphql(
+            let fetched = pipe_graphql(
                 http,
                 jwt,
                 "KmpQsQueueChunkList",
                 QUERY_QUEUE_CHUNKS,
                 json!({ "chunkId": chunk_ids, "queueId": queue_id }),
             )
-            .await
-            {
+            .await;
+            if let Err(e) = &fetched {
+                // The first chunk still resumes playback; say the rest is missing.
+                log::warn!(
+                    "[deezer-sync] extra queue chunks unavailable, using the first chunk only: {}",
+                    e.log_safe()
+                );
+            }
+            if let Ok(chunks_data) = fetched {
                 if let Some(chunks) = chunks_data
                     .get("queueChunksByIds")
                     .and_then(Value::as_array)
@@ -560,18 +574,29 @@ pub async fn pull_raw_queue(
                                 .iter()
                                 .find(|c| c.get("id").and_then(Value::as_str) == Some(cid.as_str()))
                         };
-                        if let Some(ch) = chunk {
-                            let (ids, mapped, count) =
-                                extract_chunk_tracks(ch, raw_pos, raw_offset);
-                            if let Some(p) = mapped {
-                                found_pos = Some(all_ids.len() + p);
-                            }
-                            all_ids.extend(ids);
-                            raw_offset += count;
-                            if found_pos.is_some() && all_ids.len() >= MAX_SYNC_TRACKS {
-                                break;
-                            }
+                        // A chunk that was not fetched (beyond the first ten,
+                        // or left out of the answer) has an unknown length:
+                        // every later offset, and so the position mapping,
+                        // would be wrong. Keep the contiguous prefix only.
+                        let Some(ch) = chunk else {
+                            break;
+                        };
+                        let (ids, mapped, count) = extract_chunk_tracks(ch, raw_pos, raw_offset);
+                        if let Some(p) = mapped {
+                            found_pos = Some(all_ids.len() + p);
                         }
+                        all_ids.extend(ids);
+                        raw_offset += count;
+                        if found_pos.is_some() && all_ids.len() >= MAX_SYNC_TRACKS {
+                            break;
+                        }
+                    }
+                    if found_pos.is_none() && raw_pos >= raw_offset {
+                        // The active item lies past the chunks fetched: the
+                        // position below falls back to the first chunk's.
+                        log::warn!(
+                            "[deezer-sync] active queue item {raw_pos} is beyond the {raw_offset} items fetched; position is approximate"
+                        );
                     }
                     if !all_ids.is_empty() {
                         let pos = found_pos

@@ -224,9 +224,14 @@ export const deezerSetFavoritePlaylist = (
   favorite: boolean,
 ) => invoke<null>("deezer_set_favorite_playlist", { playlistId, favorite });
 
-export const deezerPullCloudQueue = async (): Promise<DeezerCloudQueueState | null> => {
+/** `knownVersion`: the cloud version already loaded; while the cloud still
+ *  holds it the backend answers null without hydrating any track. */
+export const deezerPullCloudQueue = async (
+  knownVersion?: string | null,
+): Promise<DeezerCloudQueueState | null> => {
   const res = await invoke<DeezerCloudQueueState | null>(
     "deezer_pull_cloud_queue",
+    { knownVersion: knownVersion || null },
   );
   if (!res) return null;
   return { ...res, tracks: tagAll(res.tracks) };
