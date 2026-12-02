@@ -1203,14 +1203,41 @@ impl DeezerClient {
             .await
             .ok()?;
         if !resp.status().is_success() {
+            log::debug!("[deezer] STREAMINFO probe: CDN answered {}", resp.status());
             return None;
         }
-        let bytes = resp.bytes().await.ok()?;
-        let slice = &bytes[..bytes.len().min(crypto::CHUNK_SIZE)];
+        // Read only the first chunk: a CDN that ignores `Range` answers 200
+        // with the whole file, which must not be downloaded here.
+        let mut resp = resp;
+        let mut head: Vec<u8> = Vec::with_capacity(crypto::CHUNK_SIZE);
+        while head.len() < crypto::CHUNK_SIZE {
+            match resp.chunk().await {
+                Ok(Some(b)) => head.extend_from_slice(&b),
+                Ok(None) => break,
+                Err(e) => {
+                    log::debug!("[deezer] STREAMINFO probe read failed: {e}");
+                    return None;
+                }
+            }
+        }
+        head.truncate(crypto::CHUNK_SIZE);
         let mut dec = crypto::StripeDecryptor::new(crypto::track_key(key_id), 0);
-        let mut plain = dec.feed(slice);
+        let mut plain = dec.feed(&head);
         plain.extend(dec.finish());
         parse_flac_streaminfo(&plain)
+    }
+
+    /// STREAMINFO already known for this exact file (same track, same key id).
+    fn known_flac_streaminfo(&self, track_id: u64, key_id: u64) -> Option<FlacStreamInfo> {
+        let streams = self.lock_streams();
+        let s = streams
+            .get(&track_id)
+            .filter(|s| s.key_id == key_id && s.format == Quality::Flac)?;
+        Some(FlacStreamInfo {
+            sample_rate: s.sample_rate?,
+            channels: s.channels?,
+            bit_depth: s.bit_depth?,
+        })
     }
 
     /// Record FLAC stream parameters discovered while streaming chunk 0.
@@ -1278,7 +1305,14 @@ impl DeezerClient {
                             SoneError::Parse(format!("deezer: unexpected format {format}"))
                         })?;
                         let flac_info = if format == Quality::Flac {
-                            self.probe_flac_streaminfo(&url, song.id).await
+                            // A re-resolve (expired CDN URL, seek after the
+                            // TTL) serves the same file: reuse what an
+                            // earlier probe or the stream server read rather
+                            // than adding a CDN round trip before playback.
+                            match self.known_flac_streaminfo(track_id, song.id) {
+                                Some(info) => Some(info),
+                                None => self.probe_flac_streaminfo(&url, song.id).await,
+                            }
                         } else {
                             None
                         };
