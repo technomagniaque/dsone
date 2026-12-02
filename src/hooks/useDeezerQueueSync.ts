@@ -275,6 +275,9 @@ export function useDeezerQueueSync() {
         if (prev.version && cloud.version && prev.version === cloud.version) {
           return;
         }
+        // Playback may have started while the pull was in flight: never
+        // replace the queue under a playing track.
+        if (store.get(isPlayingAtom)) return;
         const active = applyDeezerCloudQueue(store, cloud);
         if (active) {
           lastSyncedSigRef.current = buildQueueSignature(
@@ -287,7 +290,7 @@ export function useDeezerQueueSync() {
           showToast(`Synced from Deezer: ${active.title}`);
         }
       } catch (err) {
-        console.debug("[deezer-sync] background pull skipped:", err);
+        console.warn("[deezer-sync] background pull failed:", err);
       }
     },
     [user, enabled, store, showToast],
