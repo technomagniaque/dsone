@@ -223,6 +223,10 @@ pub async fn public_get_all(http: &Http, path: &str, max: usize) -> Result<Vec<V
 // media.deezer.com
 // ---------------------------------------------------------------------------
 
+/// `Unavailable` reason when the answer carries neither media nor a media
+/// error code.
+const NO_MEDIA: &str = "no media returned";
+
 /// Outcome of `get_url` for one track token.
 #[derive(Debug, PartialEq)]
 pub enum MediaAnswer {
@@ -320,7 +324,7 @@ pub fn parse_get_url(json: &Value) -> MediaAnswer {
         .collect::<Vec<_>>()
         .join("; ");
     MediaAnswer::Unavailable(if why.is_empty() {
-        "no media returned".to_string()
+        NO_MEDIA.to_string()
     } else {
         why
     })
@@ -346,7 +350,28 @@ pub async fn get_url(
         }
         Err(e) => return Err(SoneError::Parse(format!("deezer get_url: {e}"))),
     };
-    Ok(parse_get_url(&json))
+    classify_get_url(status, parse_get_url(&json))
+}
+
+/// An HTTP failure whose JSON body carries neither media nor a media error
+/// code (a 5xx or 429 from the media server) is a server/network fault, not
+/// "this track has no stream": report the HTTP status so it stays retryable
+/// instead of becoming the terminal 404 `resolve_stream` builds from
+/// `Unavailable`. A body that names a media error (rights, region…) keeps
+/// its meaning whatever the status, so the region fallback chain still runs.
+pub fn classify_get_url(
+    status: reqwest::StatusCode,
+    answer: MediaAnswer,
+) -> Result<MediaAnswer, SoneError> {
+    match answer {
+        MediaAnswer::Unavailable(why) if !status.is_success() && why == NO_MEDIA => {
+            Err(SoneError::Api {
+                status: status.as_u16(),
+                body: format!("deezer media get_url failed ({why})"),
+            })
+        }
+        other => Ok(other),
+    }
 }
 
 #[cfg(test)]
@@ -457,6 +482,45 @@ mod tests {
         assert!(matches!(
             parse_get_url(&json!({"data": [{"media": []}]})),
             MediaAnswer::Unavailable(_)
+        ));
+    }
+
+    #[test]
+    fn deezer_get_url_http_failure_stays_retryable() {
+        use reqwest::StatusCode;
+        // 503 with a JSON body and no media: retryable server fault, not 404.
+        let e = classify_get_url(
+            StatusCode::SERVICE_UNAVAILABLE,
+            parse_get_url(&json!({"errors": []})),
+        )
+        .unwrap_err();
+        assert!(!e.is_terminal_unplayable());
+        assert!(matches!(e, SoneError::Api { status: 503, .. }));
+        // A known media answer is kept whatever the status.
+        assert_eq!(
+            classify_get_url(
+                StatusCode::FORBIDDEN,
+                parse_get_url(&json!({"data": [{"errors": [{"code": 2001, "message": "x"}]}]}))
+            )
+            .unwrap(),
+            MediaAnswer::TokenExpired
+        );
+        // A named media error (no rights in this region) keeps its meaning
+        // on an HTTP failure too, so the region fallback chain still runs.
+        assert!(matches!(
+            classify_get_url(
+                StatusCode::FORBIDDEN,
+                parse_get_url(&json!({"data": [{"errors": [{"code": 2002, "message": "no rights"}]}]}))
+            ),
+            Ok(MediaAnswer::Unavailable(_))
+        ));
+        // 200 without media is still "not available".
+        assert!(matches!(
+            classify_get_url(
+                StatusCode::OK,
+                parse_get_url(&json!({"data": [{"media": []}]}))
+            ),
+            Ok(MediaAnswer::Unavailable(_))
         ));
     }
 }
