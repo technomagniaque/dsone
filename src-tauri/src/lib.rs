@@ -605,7 +605,17 @@ impl AppState {
     pub fn save_settings(&self, settings: &Settings) -> Result<(), SoneError> {
         let json = serde_json::to_string_pretty(settings)?;
         let encrypted = self.crypto.encrypt(json.as_bytes())?;
-        fs::write(&self.settings_path, encrypted)?;
+        // Write a sibling file, then rename over the old one: a crash or a
+        // full disk mid-write must not leave a truncated settings file, which
+        // `load_settings` would read as "no settings" and every setter would
+        // then overwrite with defaults.
+        let tmp = self.settings_path.with_extension("tmp");
+        {
+            let mut f = fs::File::create(&tmp)?;
+            std::io::Write::write_all(&mut f, &encrypted)?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, &self.settings_path)?;
         Ok(())
     }
 
