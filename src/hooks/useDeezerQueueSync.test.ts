@@ -60,18 +60,42 @@ describe("useDeezerQueueSync helpers", () => {
   });
 
   it("produces deterministic queue signatures for Deezer tracks only", () => {
-    const sig1 = buildQueueSignature([dzTrack(1)], dzTrack(2), [dzTrack(3)], 0, false);
-    const sig2 = buildQueueSignature([dzTrack(1)], dzTrack(2), [dzTrack(3)], 1, false);
+    const sig1 = buildQueueSignature(
+      [dzTrack(1)],
+      dzTrack(2),
+      [dzTrack(3)],
+      0,
+      false,
+    );
+    const sig2 = buildQueueSignature(
+      [dzTrack(1)],
+      dzTrack(2),
+      [dzTrack(3)],
+      1,
+      false,
+    );
     expect(sig1).not.toBeNull();
     expect(sig1).not.toBe(sig2);
     expect(
-      buildQueueSignature([], { id: 99, title: "TIDAL", duration: 100 }, [], 0, false),
+      buildQueueSignature(
+        [],
+        { id: 99, title: "TIDAL", duration: 100 },
+        [],
+        0,
+        false,
+      ),
     ).toBeNull();
   });
 
   it("signs what a push sends: trimmed history and the active item's own position", () => {
     // The active track (5) also appears earlier in the history.
-    const sig = buildQueueSignature([dzTrack(5), dzTrack(6)], dzTrack(5), [dzTrack(7)], 0, false);
+    const sig = buildQueueSignature(
+      [dzTrack(5), dzTrack(6)],
+      dzTrack(5),
+      [dzTrack(7)],
+      0,
+      false,
+    );
     expect(sig).toBe("2:0:0:5,6,5,7");
     // History beyond the 50 items a push keeps does not change the signature.
     const long = Array.from({ length: 80 }, (_, i) => dzTrack(1000 + i));

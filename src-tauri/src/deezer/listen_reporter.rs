@@ -232,9 +232,9 @@ impl DeezerListenReporter {
                 .unwrap_or_else(|| "prev=none".into());
             tokio::spawn(async move {
                 match deezer.send_log_listen_raw(body).await {
-                    Ok(()) => log::info!(
-                        "[deezer-listen] reported ({log_summary}, next={next_id:?})"
-                    ),
+                    Ok(()) => {
+                        log::info!("[deezer-listen] reported ({log_summary}, next={next_id:?})")
+                    }
                     Err(e) => log::warn!(
                         "[deezer-listen] log.listen failed ({log_summary}, next={next_id:?}): {}",
                         e.log_safe()

@@ -63,7 +63,8 @@ export function collectDeezerQueue(
   const after = upcoming.filter(isDeezer);
   // Keep at most 50 recent history items before the active track so the synced
   // window stays focused around the active track and upcoming items.
-  const trimmedBefore = before.length > 50 ? before.slice(before.length - 50) : before;
+  const trimmedBefore =
+    before.length > 50 ? before.slice(before.length - 50) : before;
   const trackIds = [
     ...trimmedBefore.map((t) => t.id),
     current.id,
@@ -79,7 +80,9 @@ export function applyDeezerCloudQueue(
   cloud: DeezerCloudQueueState,
 ): Track | null {
   if (!cloud.tracks.length) return null;
-  const stamped = cloud.tracks.map((t) => ensureQid({ ...t, provider: "deezer" }));
+  const stamped = cloud.tracks.map((t) =>
+    ensureQid({ ...t, provider: "deezer" }),
+  );
   const pos = Math.max(0, Math.min(cloud.position, stamped.length - 1));
   const before = stamped.slice(0, pos);
   const active = stamped[pos];
@@ -187,7 +190,10 @@ export function useDeezerQueueSyncActions() {
       );
       if (!collected) {
         if (!opts?.silent) {
-          showToast("Play a Deezer track first to sync to other devices", "info");
+          showToast(
+            "Play a Deezer track first to sync to other devices",
+            "info",
+          );
         }
         return false;
       }
@@ -320,7 +326,13 @@ export function useDeezerQueueSync() {
   // Debounced push whenever the user changes Deezer track / queue / repeat / shuffle.
   useEffect(() => {
     if (!user || !enabled) return;
-    const sig = buildQueueSignature(history, currentTrack, queue, repeat, shuffle);
+    const sig = buildQueueSignature(
+      history,
+      currentTrack,
+      queue,
+      repeat,
+      shuffle,
+    );
     if (!sig || sig === lastSyncedSigRef.current) return;
 
     const timer = window.setTimeout(() => {
@@ -366,7 +378,10 @@ export function useDeezerQueueSync() {
           // Allow retry on the next state change, and show why it failed.
           lastSyncedSigRef.current = null;
           const msg = err instanceof Error ? err.message : String(err);
-          store.set(deezerQueueSyncStatusAtom, (s) => ({ ...s, lastError: msg }));
+          store.set(deezerQueueSyncStatusAtom, (s) => ({
+            ...s,
+            lastError: msg,
+          }));
           console.warn("[deezer-sync] background push failed:", err);
         });
     }, 1500);

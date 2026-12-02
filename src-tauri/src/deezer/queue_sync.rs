@@ -371,9 +371,7 @@ pub async fn pipe_graphql(
             {
                 return Err(SoneError::NotAuthenticated);
             }
-            log::warn!(
-                "[deezer-sync] pipe {operation_name} GraphQL error ({err_types}): {msg}"
-            );
+            log::warn!("[deezer-sync] pipe {operation_name} GraphQL error ({err_types}): {msg}");
             return Err(SoneError::Api {
                 status: 400,
                 body: format!("deezer pipe {operation_name}: {msg}"),
@@ -446,14 +444,9 @@ pub fn parse_queue_state(data: &Value) -> Option<ParsedCloudQueue> {
     }
     let queue = state.get("queue")?;
     let version = state.get("version").and_then(Value::as_str)?.to_string();
-    let raw_position = state
-        .get("position")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as usize;
+    let raw_position = state.get("position").and_then(Value::as_u64).unwrap_or(0) as usize;
     let repeat_mode = repeat_from_str(state.get("repeatMode").and_then(Value::as_str));
-    let shuffled = state
-        .get("originalQueue")
-        .is_some_and(|oq| !oq.is_null());
+    let shuffled = state.get("originalQueue").is_some_and(|oq| !oq.is_null());
 
     let details = state.get("lastClientDetails");
     let updated_at = details
@@ -520,7 +513,10 @@ pub async fn pull_raw_queue(
         return Ok(None);
     };
     if known_version.is_some_and(|v| v == parsed.version) {
-        log::debug!("[deezer-sync] cloud queue unchanged (version={})", parsed.version);
+        log::debug!(
+            "[deezer-sync] cloud queue unchanged (version={})",
+            parsed.version
+        );
         return Ok(None);
     }
 
@@ -558,7 +554,9 @@ pub async fn pull_raw_queue(
                         .and_then(Value::as_array)
                         .map(|arr| {
                             arr.iter()
-                                .filter_map(|c| c.get("id").and_then(Value::as_str).map(String::from))
+                                .filter_map(|c| {
+                                    c.get("id").and_then(Value::as_str).map(String::from)
+                                })
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -605,7 +603,9 @@ pub async fn pull_raw_queue(
                         // Window around `pos` if larger than MAX_SYNC_TRACKS so the active track is preserved.
                         if all_ids.len() > MAX_SYNC_TRACKS {
                             let half = MAX_SYNC_TRACKS / 2;
-                            let start = pos.saturating_sub(half).min(all_ids.len() - MAX_SYNC_TRACKS);
+                            let start = pos
+                                .saturating_sub(half)
+                                .min(all_ids.len() - MAX_SYNC_TRACKS);
                             parsed.track_ids = all_ids[start..start + MAX_SYNC_TRACKS].to_vec();
                             parsed.position = pos - start;
                         } else {
@@ -754,11 +754,7 @@ pub fn build_push_variables(
         "queueConfiguration": queue_config,
         "repeatMode": repeat_to_str(input.repeat_mode),
     });
-    if let Some(prev) = input
-        .previous_version
-        .as_deref()
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(prev) = input.previous_version.as_deref().filter(|s| !s.is_empty()) {
         vars["previousVersion"] = Value::String(prev.to_string());
     }
     vars
@@ -972,7 +968,10 @@ mod tests {
         assert_eq!(map_deezer_context_type(Some("deezer-album")), "album_page");
         assert_eq!(map_deezer_context_type(Some("deezer-flow")), "flow");
         assert_eq!(map_deezer_context_type(Some("deezer-favorites")), "loved");
-        assert_eq!(map_deezer_context_type(Some("deezer-playlist")), "playlist_page");
+        assert_eq!(
+            map_deezer_context_type(Some("deezer-playlist")),
+            "playlist_page"
+        );
         assert_eq!(map_deezer_context_type(None), "playlist_page");
     }
 }

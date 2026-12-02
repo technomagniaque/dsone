@@ -197,8 +197,7 @@ pub fn parse_flac_streaminfo(plain: &[u8]) -> Option<FlacStreamInfo> {
         return None;
     }
     let block_type = plain[4] & 0x7F;
-    let block_len =
-        ((plain[5] as usize) << 16) | ((plain[6] as usize) << 8) | (plain[7] as usize);
+    let block_len = ((plain[5] as usize) << 16) | ((plain[6] as usize) << 8) | (plain[7] as usize);
     if block_type != 0 || block_len < 34 {
         return None;
     }
@@ -690,12 +689,7 @@ impl DeezerClient {
     /// Editorial charts (Top tracks, albums, artists, playlists) from the
     /// public Deezer API (`chart/0`).
     pub async fn charts(&self, limit: u32) -> Result<DzSearchResults, SoneError> {
-        let raw = api::public_get(
-            &self.http,
-            "chart/0",
-            &[("limit", limit.to_string())],
-        )
-        .await?;
+        let raw = api::public_get(&self.http, "chart/0", &[("limit", limit.to_string())]).await?;
         let list = |key: &str| {
             raw.get(key)
                 .and_then(|v| v.get("data"))
@@ -1150,7 +1144,8 @@ impl DeezerClient {
             .unwrap_or(false);
         Ok(crate::tidal_api::TidalLyrics {
             track_id: Some(track_id),
-            lyrics_provider: models::text(&r, "LYRICS_COPYRIGHTS").or_else(|| Some("Deezer".into())),
+            lyrics_provider: models::text(&r, "LYRICS_COPYRIGHTS")
+                .or_else(|| Some("Deezer".into())),
             provider_commontrack_id: None,
             provider_lyrics_id: models::text(&r, "LYRICS_ID"),
             lyrics: lyrics_text,
@@ -1171,14 +1166,20 @@ impl DeezerClient {
     }
 
     pub async fn add_favorite_album(&self, album_id: u64) -> Result<(), SoneError> {
-        self.gw("album.addFavorite", json!({ "ALB_ID": album_id.to_string() }))
-            .await?;
+        self.gw(
+            "album.addFavorite",
+            json!({ "ALB_ID": album_id.to_string() }),
+        )
+        .await?;
         Ok(())
     }
 
     pub async fn remove_favorite_album(&self, album_id: u64) -> Result<(), SoneError> {
-        self.gw("album.deleteFavorite", json!({ "ALB_ID": album_id.to_string() }))
-            .await?;
+        self.gw(
+            "album.deleteFavorite",
+            json!({ "ALB_ID": album_id.to_string() }),
+        )
+        .await?;
         Ok(())
     }
 
@@ -1382,7 +1383,9 @@ impl DeezerClient {
                     }
                     MediaAnswer::LicenseExpired if !license_refreshed => {
                         license_refreshed = true;
-                        log::info!("[deezer] license_token expired/unauthorized, refreshing session");
+                        log::info!(
+                            "[deezer] license_token expired/unauthorized, refreshing session"
+                        );
                         self.refresh_session().await?;
                         license = self
                             .lock_session()
@@ -1484,13 +1487,10 @@ fn parse_deezer_sync_lyrics(val: Option<&Value>) -> Option<String> {
             .filter(|s| s.starts_with('[') && s.ends_with(']'))
         {
             lrc.to_string()
-        } else if let Some(ms) = entry
-            .get("milliseconds")
-            .and_then(|v| {
-                v.as_u64()
-                    .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
-            })
-        {
+        } else if let Some(ms) = entry.get("milliseconds").and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+        }) {
             let mins = ms / 60_000;
             let secs = (ms % 60_000) / 1_000;
             let cs = (ms % 1_000) / 10;

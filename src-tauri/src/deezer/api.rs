@@ -291,7 +291,9 @@ pub fn parse_get_url(json: &Value) -> MediaAnswer {
     if errors.iter().any(|(c, _)| *c == 2001) {
         return MediaAnswer::TokenExpired;
     }
-    let media_list = entry.and_then(|e| e.get("media")).and_then(|m| m.as_array());
+    let media_list = entry
+        .and_then(|e| e.get("media"))
+        .and_then(|m| m.as_array());
     if let Some(list) = media_list {
         // Prefer FLAC if Deezer ever returns multiple media entries in one response.
         let pick = list
@@ -510,7 +512,9 @@ mod tests {
         assert!(matches!(
             classify_get_url(
                 StatusCode::FORBIDDEN,
-                parse_get_url(&json!({"data": [{"errors": [{"code": 2002, "message": "no rights"}]}]}))
+                parse_get_url(
+                    &json!({"data": [{"errors": [{"code": 2002, "message": "no rights"}]}]})
+                )
             ),
             Ok(MediaAnswer::Unavailable(_))
         ));
