@@ -233,6 +233,13 @@ export type SearchTab =
   | "albums"
   | "artists";
 
+/** A page of Spotify's own catalogue. Its ids are text, so they fit none of the
+ *  album or artist views of the other services. */
+export interface SpotifyCatalogPage {
+  kind: "album" | "playlist" | "artist";
+  id: string;
+}
+
 type ViewTarget =
   | { type: "home" }
   | {
@@ -305,7 +312,7 @@ type ViewTarget =
   | { type: "deezerHome" }
   | { type: "deezerFavorites" }
   | { type: "deezerFlow" }
-  | { type: "spotify" }
+  | { type: "spotify"; page?: SpotifyCatalogPage }
   | { type: "tidalLogin" };
 
 export type AppView = ViewTarget & {

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useAtomValue } from "jotai";
 import { Play } from "lucide-react";
 import { spotifyPlay, spotifyResume } from "../../api/spotify";
+import { currentViewAtom } from "../../atoms/navigation";
 import { spotifyStateAtom } from "../../atoms/spotify";
 import { useToast } from "../../contexts/ToastContext";
 import { safeErrorMessage } from "../../lib/errorUtils";
@@ -9,12 +10,15 @@ import { qualityLabel } from "../../lib/spotifySession";
 import PageContainer from "../PageContainer";
 import SpotifySetup from "./SpotifySetup";
 import SpotifyQueue from "./SpotifyQueue";
+import SpotifyCatalog from "./catalog/SpotifyCatalog";
+import SpotifyDetail from "./catalog/SpotifyDetail";
 
 /** Spotify's place in dsone: what plays, what follows, and a box for links. */
 export default function SpotifyPage() {
   const state = useAtomValue(spotifyStateAtom);
   const { showToast } = useToast();
   const [url, setUrl] = useState("");
+  const view = useAtomValue(currentViewAtom);
   const { playback } = state;
   const ready = state.phase === "running" && playback.loggedIn;
 
@@ -22,6 +26,11 @@ export default function SpotifyPage() {
     action.catch((err) =>
       showToast(safeErrorMessage(err, "Spotify did not answer"), "error"),
     );
+
+  if (view.type === "spotify" && view.page) {
+    const { kind, id } = view.page;
+    return <SpotifyDetail key={`${kind}:${id}`} page={view.page} />;
+  }
 
   return (
     <PageContainer className="px-6 py-6">
@@ -93,6 +102,7 @@ export default function SpotifyPage() {
               or paste a link above.
             </p>
           )}
+          <SpotifyCatalog />
           <SpotifyQueue />
         </div>
       )}
