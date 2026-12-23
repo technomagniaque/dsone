@@ -1,6 +1,5 @@
 import { useCallback } from "react";
 import { useAtomValue, useStore } from "jotai";
-import { invoke } from "@tauri-apps/api/core";
 import {
   deezerFavoriteAlbumIdsAtom,
   deezerFavoriteArtistIdsAtom,
@@ -10,14 +9,6 @@ import {
   type DeezerUser,
 } from "../atoms/deezer";
 import {
-  currentTrackAtom,
-  isPlayingAtom,
-  manualQueueAtom,
-  queueAtom,
-  streamInfoAtom,
-} from "../atoms/playback";
-import { currentViewAtom } from "../atoms/navigation";
-import {
   deezerGetFavoriteTracks,
   deezerGetUserAlbums,
   deezerGetUserArtists,
@@ -25,7 +16,10 @@ import {
   deezerLogin,
   deezerLogout,
 } from "../api/deezer";
-import { isDeezer } from "../lib/provider";
+import {
+  forgetServicePlayback,
+  forgetServiceTraces,
+} from "../lib/serviceSession";
 
 /** Fill the Deezer favourite-id sets (non-blocking, errors only logged). */
 export function loadDeezerFavoriteIds(store: ReturnType<typeof useStore>) {
@@ -77,20 +71,7 @@ export function useDeezer() {
   const logout = useCallback(async () => {
     // Drop Deezer audio first so nothing keeps streaming through a session
     // the backend is about to forget.
-    if (isDeezer(store.get(currentTrackAtom))) {
-      await invoke("stop_track").catch(() => {});
-      store.set(isPlayingAtom, false);
-      store.set(currentTrackAtom, null);
-      store.set(streamInfoAtom, null);
-    }
-    store.set(
-      queueAtom,
-      store.get(queueAtom).filter((t) => !isDeezer(t)),
-    );
-    store.set(
-      manualQueueAtom,
-      store.get(manualQueueAtom).filter((t) => !isDeezer(t)),
-    );
+    await forgetServicePlayback(store, "deezer");
     try {
       await deezerLogout();
     } catch (err) {
@@ -101,7 +82,7 @@ export function useDeezer() {
       store.set(deezerFavoriteAlbumIdsAtom, new Set<number>());
       store.set(deezerFavoriteArtistIdsAtom, new Set<number>());
       store.set(deezerFavoritePlaylistIdsAtom, new Set<string>());
-      store.set(currentViewAtom, { type: "home" });
+      forgetServiceTraces(store, "deezer");
     }
   }, [store]);
 

@@ -32,6 +32,9 @@ import {
   consecutiveFailCountAtom,
   userPausedAtom,
   queueEpochAtom,
+  playerServiceAtom,
+  serviceQueues,
+  type QueuedService,
 } from "../atoms/playback";
 import {
   currentVideoAtom,
@@ -47,7 +50,13 @@ import {
   spotifySetShuffle,
 } from "../api/spotify";
 import { shownShuffleAtom } from "../atoms/providers";
-import { leaveSpotify } from "../lib/spotifySession";
+import { leaveSpotify, ownCurrentTrack } from "../lib/spotifySession";
+import {
+  bringQueue,
+  isPlayerFree,
+  queueServiceOf,
+  shuffleOf,
+} from "../lib/serviceQueue";
 import {
   isDeezer,
   isSpotify,
@@ -247,9 +256,22 @@ export function usePlaybackActions() {
   const autoplayIdsRef = useRef(new Set<number>());
   const playNextLockRef = useRef(false);
   const lastPlayInvokeRef = useRef(0);
+  // The pipeline still holds a track of the queue that was just put aside.
+  const stopFirstRef = useRef(false);
   const playNextRef = useRef<
     ((opts?: { explicit?: boolean }) => Promise<void>) | null
   >(null);
+
+  // Each service has its own queue: playing from another one puts the queue on
+  // the player aside instead of replacing it.
+  const takePlayer = useCallback(
+    (service: QueuedService | null) => {
+      if (!service || service === store.get(playerServiceAtom)) return;
+      if (bringQueue(store, service)) stopFirstRef.current = true;
+      lastPlayInvokeRef.current = 0;
+    },
+    [store],
+  );
 
   // Toast the cooldown and schedule one automatic retry once it lapses.
   // Used only on automatic advances — user-initiated paths toast and stop.
@@ -304,7 +326,12 @@ export function usePlaybackActions() {
       if (now - lastPlayInvokeRef.current < PLAY_REENTRY_GUARD_MS) {
         return { ok: false, reason: "transient" };
       }
+      takePlayer(queueServiceOf(track));
       lastPlayInvokeRef.current = now;
+      if (stopFirstRef.current) {
+        stopFirstRef.current = false;
+        await invoke("stop_track").catch(() => {});
+      }
       // Spotify holds the player: put this queue's own track back first, so
       // the history gets it and not a Spotify one, then let go of the engine.
       if (isSpotify(store.get(currentTrackAtom))) {
@@ -458,7 +485,7 @@ export function usePlaybackActions() {
         return { ok: false, reason: "transient" };
       }
     },
-    [store, showToast, scheduleRateLimitResume],
+    [store, showToast, scheduleRateLimitResume, takePlayer],
   );
 
   const pauseTrack = useCallback(async () => {
@@ -754,14 +781,25 @@ export function usePlaybackActions() {
     }
   }, []);
 
+  // A track joins the queue of its own service, which may not be on the player.
+  const queueManually = useCallback(
+    (track: Track, change: (queue: Track[]) => Track[]) => {
+      const service = queueServiceOf(track);
+      if (!service) return;
+      if (isPlayerFree(store)) takePlayer(service);
+      store.set(serviceQueues[service].manualQueue, change);
+    },
+    [store, takePlayer],
+  );
+
   const addToQueue = useCallback(
     (track: Track, source?: ManualTrackSource) => {
       if (isContentBlocked(track, readContentPrefs(store))) return;
       const stamped = stampQid(normalizeTrack(track));
       if (source) (stamped as QueuedTrack)._source = source;
-      store.set(manualQueueAtom, [...store.get(manualQueueAtom), stamped]);
+      queueManually(stamped, (queue) => [...queue, stamped]);
     },
-    [store],
+    [store, queueManually],
   );
 
   const playNextInQueue = useCallback(
@@ -769,13 +807,13 @@ export function usePlaybackActions() {
       if (isContentBlocked(track, readContentPrefs(store))) return;
       const stamped = stampQid(normalizeTrack(track));
       if (source) (stamped as QueuedTrack)._source = source;
-      store.set(manualQueueAtom, [stamped, ...store.get(manualQueueAtom)]);
+      queueManually(stamped, (queue) => [stamped, ...queue]);
     },
-    [store],
+    [store, queueManually],
   );
 
   const bumpQueueEpoch = useCallback(() => {
-    store.set(queueEpochAtom, store.get(queueEpochAtom) + 1);
+    store.set(queueEpochAtom);
   }, [store]);
 
   const setQueueTracks = useCallback(
@@ -837,10 +875,11 @@ export function usePlaybackActions() {
         showToast(blockedMessage(blocked), "info");
         return { ok: false, reason: "filtered" };
       }
+      takePlayer(queueServiceOf(track));
       setQueueTracks([]);
       return playTrack(track);
     },
-    [store, showToast, setQueueTracks, playTrack],
+    [store, showToast, setQueueTracks, playTrack, takePlayer],
   );
 
   const appendToQueue = useCallback(
@@ -854,34 +893,38 @@ export function usePlaybackActions() {
       const prefs = readContentPrefs(store);
       const eligible = newTracks.filter((t) => !isContentBlocked(t, prefs));
       if (eligible.length === 0) return;
+      // Its own queue, even if another service took the player meanwhile.
+      const service = queueServiceOf(eligible[0]);
+      if (!service) return;
+      const own = serviceQueues[service];
       const stamped = stampQids(eligible.map(normalizeTrack));
 
       const owner = options?.source;
       const matches = (s: PlaybackSource | null) =>
         !!s && (!owner || (s.type === owner.type && s.id === owner.id));
-      const ctx = owner ? store.get(contextSourceAtom) : null;
-      const playing = store.get(playbackSourceAtom);
+      const ctx = owner ? store.get(own.contextSource) : null;
+      const playing = store.get(own.playbackSource);
       if (matches(ctx)) {
-        store.set(contextSourceAtom, {
+        store.set(own.contextSource, {
           ...ctx!,
           tracks: [...ctx!.tracks, ...stamped],
         });
       } else if (matches(playing)) {
-        store.set(playbackSourceAtom, {
+        store.set(own.playbackSource, {
           ...playing!,
           tracks: [...playing!.tracks, ...stamped],
         });
       }
 
-      const shuffleMode = store.get(shuffleAtom);
+      const shuffleMode = shuffleOf(store, service);
       if (shuffleMode || options?.shuffle) {
         if (shuffleMode) {
-          const orig = store.get(originalQueueAtom);
+          const orig = store.get(own.originalQueue);
           if (orig) {
-            store.set(originalQueueAtom, [...orig, ...stamped]);
+            store.set(own.originalQueue, [...orig, ...stamped]);
           }
         }
-        const queue = [...store.get(queueAtom)];
+        const queue = [...store.get(own.queue)];
         for (const track of stamped) {
           // Never in front of the head, so "up next" stays put.
           const idx =
@@ -890,9 +933,9 @@ export function usePlaybackActions() {
               : 1 + Math.floor(Math.random() * queue.length);
           queue.splice(idx, 0, track);
         }
-        store.set(queueAtom, queue);
+        store.set(own.queue, queue);
       } else {
-        store.set(queueAtom, [...store.get(queueAtom), ...stamped]);
+        store.set(own.queue, [...store.get(own.queue), ...stamped]);
       }
     },
     [store],
@@ -1753,6 +1796,7 @@ export function usePlaybackActions() {
         showToast(blockedMessage(blocked), "info");
         return;
       }
+      takePlayer(queueServiceOf(track));
       const eligible = allTracks.filter((t) => !isContentBlocked(t, prefs));
       const idx = eligible.findIndex((t) => t.id === track.id);
       const rest =
@@ -1783,6 +1827,7 @@ export function usePlaybackActions() {
       playNext,
       requeueHead,
       showToast,
+      takePlayer,
     ],
   );
 
@@ -1808,6 +1853,7 @@ export function usePlaybackActions() {
         (t) => !isTrackUnavailable(t) && !isContentBlocked(t, prefs),
       );
       if (eligible.length === 0) return false;
+      takePlayer(queueServiceOf(eligible[0]));
       store.set(consecutiveFailCountAtom, 0);
       let first: Track;
       if (options?.shuffle || store.get(shuffleAtom)) {
@@ -1828,7 +1874,38 @@ export function usePlaybackActions() {
       }
       return true;
     },
-    [store, playTrack, setQueueTracks, setShuffledQueue, playNext, requeueHead],
+    [
+      store,
+      playTrack,
+      setQueueTracks,
+      setShuffledQueue,
+      playNext,
+      requeueHead,
+      takePlayer,
+    ],
+  );
+
+  /** Goes on with a queue that was put aside, from the track it was left on. */
+  const resumeQueue = useCallback(
+    async (service: QueuedService) => {
+      const spotifyPlays = isSpotify(store.get(currentTrackAtom));
+      if (service === store.get(playerServiceAtom) && !spotifyPlays) return;
+      takePlayer(service);
+      store.set(consecutiveFailCountAtom, 0);
+      const track = ownCurrentTrack(store);
+      if (!track) {
+        if (spotifyPlays) {
+          leaveSpotify(store);
+          await spotifyRelease().catch(() => {});
+        }
+        await playNext({ explicit: true });
+        return;
+      }
+      lastPlayInvokeRef.current = 0;
+      const result = await playTrack(track, { skipHistoryPush: true });
+      if (!result.ok && result.reason === "rate-limited") requeueHead(track);
+    },
+    [store, takePlayer, playTrack, playNext, requeueHead],
   );
 
   const clearQueue = useCallback(() => {
@@ -1863,6 +1940,7 @@ export function usePlaybackActions() {
     setShuffledQueue,
     playFromSource,
     playAllFromSource,
+    resumeQueue,
     predictNextTrack,
     advanceToTrack,
     playNextLockRef,

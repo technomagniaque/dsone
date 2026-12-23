@@ -357,6 +357,11 @@ impl DeezerClient {
         }
     }
 
+    /// Signed in, or able to be once the network is back.
+    pub fn has_account(&self) -> bool {
+        self.lock_session().is_some() || self.load_arl().is_some()
+    }
+
     pub fn logout(&self) {
         *self.lock_session() = None;
         *self.pipe_jwt.lock().unwrap_or_else(|p| p.into_inner()) = None;

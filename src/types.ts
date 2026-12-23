@@ -233,8 +233,15 @@ export type SearchTab =
   | "albums"
   | "artists";
 
+/** A page of Spotify's own catalogue. Its ids are text, so they fit none of the
+ *  album or artist views of the other services. */
+export interface SpotifyCatalogPage {
+  kind: "album" | "playlist" | "artist";
+  id: string;
+}
+
 type ViewTarget =
-  | { type: "home" }
+  | { type: "home"; provider?: Provider }
   | {
       type: "album";
       albumId: number;
@@ -305,7 +312,7 @@ type ViewTarget =
   | { type: "deezerHome" }
   | { type: "deezerFavorites" }
   | { type: "deezerFlow" }
-  | { type: "spotify" }
+  | { type: "spotify"; page?: SpotifyCatalogPage }
   | { type: "tidalLogin" };
 
 export type AppView = ViewTarget & {
@@ -706,7 +713,8 @@ export interface PlaybackSource {
   tracks: QueuedTrack[];
 }
 
-export interface PlaybackSnapshot {
+/** The queue of one service, as saved. */
+export interface SavedQueue {
   currentTrack: Track | null;
   queue: Track[];
   history: Track[];
@@ -730,6 +738,16 @@ export interface PlaybackSnapshot {
     mixType?: string;
     tracks: Track[];
   } | null;
+}
+
+/** The queue on the player is saved flat, as versions with a single queue did,
+ *  so that they can still read it. */
+export interface PlaybackSnapshot extends SavedQueue {
+  /** Absent from the snapshots of those versions, where services are mixed. */
+  service?: Provider;
+  waiting?: Partial<
+    Record<Provider, SavedQueue & { shuffle?: boolean | null }>
+  >;
 }
 
 /** @public */
