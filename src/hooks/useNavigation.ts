@@ -2,13 +2,14 @@ import { useCallback, startTransition } from "react";
 import { useSetAtom } from "jotai";
 import { currentViewAtom } from "../atoms/navigation";
 import { drawerOpenAtom, maximizedPlayerAtom } from "../atoms/ui";
+import { isTidal } from "../lib/provider";
 import { pushView } from "../lib/scrollMemory";
 import type { AppView, ProfilePlaylist, Provider } from "../types";
 
-// Only Deezer views carry the field, so TIDAL views keep their exact shape
-// (history entries, equality checks and tests compare them structurally).
+// TIDAL views do not carry the field, so they keep their exact shape (history
+// entries, equality checks and tests compare them structurally).
 const providerField = (provider?: Provider) =>
-  provider === "deezer" ? { provider } : {};
+  isTidal({ provider }) ? {} : { provider };
 
 export function useNavigation() {
   const setCurrentView = useSetAtom(currentViewAtom);

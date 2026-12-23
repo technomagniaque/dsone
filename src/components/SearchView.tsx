@@ -11,7 +11,12 @@ import { useAtom, useAtomValue } from "jotai";
 import { isAuthenticatedAtom } from "../atoms/auth";
 import { deezerUserAtom, searchProviderAtom } from "../atoms/deezer";
 import { useDeezerMediaPlay } from "../hooks/useDeezerMediaPlay";
-import { resolveSearchProvider } from "../lib/provider";
+import {
+  matchProvider,
+  PROVIDER_LABELS,
+  PROVIDERS,
+  resolveSearchProvider,
+} from "../lib/provider";
 import {
   getTidalImageUrl,
   getTrackDisplayTitle,
@@ -57,7 +62,10 @@ const TABS: { id: SearchTab; label: string }[] = [
 
 const TAB_IDS: readonly SearchTab[] = TABS.map((t) => t.id);
 // Deezer search has no "top hits" ranking and no videos.
-const DEEZER_TABS = TABS.filter((t) => t.id !== "tophits" && t.id !== "videos");
+const TABS_OF: Record<Provider, typeof TABS> = {
+  tidal: TABS,
+  deezer: TABS.filter((t) => t.id !== "tophits" && t.id !== "videos"),
+};
 
 interface SearchViewProps {
   query: string;
@@ -91,41 +99,57 @@ export default function SearchView({
     tidalSignedIn,
     deezerSignedIn,
   );
-  const deezer = provider === "deezer";
+  // What follows `tidal &&` exists for TIDAL results only.
+  const tidal = provider === "tidal";
   const showSourceSwitch = tidalSignedIn && deezerSignedIn;
-  const tabs = deezer ? DEEZER_TABS : TABS;
+  const tabs = TABS_OF[provider];
   const switchProvider = (next: Provider) => {
     if (next === provider) return;
     setPreferredProvider(next);
     navigateToSearch(query, next);
   };
 
-  // Every link and play button below goes through these, so a Deezer result
-  // opens the Deezer page and plays from Deezer.
-  const navProvider = deezer ? ("deezer" as const) : undefined;
+  // Every link and play button below goes through these, so a result opens the
+  // page of its own service and plays from it.
   const navigateToAlbum = (
     id: number,
     info?: { title: string; cover?: string; artistName?: string },
-  ) => navAlbum(id, info, navProvider);
+  ) => navAlbum(id, info, provider);
   const navigateToPlaylist = (
     id: string,
     info?: Parameters<typeof navPlaylist>[1],
-  ) => navPlaylist(id, info, navProvider);
+  ) => navPlaylist(id, info, provider);
   const navigateToArtist = (
     id: number,
     info?: { name: string; picture?: string },
-  ) => navArtist(id, info, navProvider);
-  const playMedia = (item: MediaItemType) => {
-    if (!deezer) return playTidalMedia(item);
-    switch (item.type) {
-      case "album":
-        return playDeezerMedia("album", item.id, item.title, item.cover);
-      case "playlist":
-        return playDeezerMedia("playlist", item.uuid, item.title, item.image);
-      case "artist":
-        return playDeezerMedia("artist", item.id, item.name, item.picture);
-    }
-  };
+  ) => navArtist(id, info, provider);
+  const playMedia = (item: MediaItemType) =>
+    matchProvider<unknown>(
+      { provider },
+      {
+        tidal: () => playTidalMedia(item),
+        deezer: () => {
+          switch (item.type) {
+            case "album":
+              return playDeezerMedia("album", item.id, item.title, item.cover);
+            case "playlist":
+              return playDeezerMedia(
+                "playlist",
+                item.uuid,
+                item.title,
+                item.image,
+              );
+            case "artist":
+              return playDeezerMedia(
+                "artist",
+                item.id,
+                item.name,
+                item.picture,
+              );
+          }
+        },
+      },
+    );
 
   const {
     favoriteAlbumIds,
@@ -143,9 +167,7 @@ export default function SearchView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useViewTab<SearchTab>(
-    deezer && (initialTab === "tophits" || initialTab === "videos")
-      ? "all"
-      : (initialTab ?? "all"),
+    tabs.some((t) => t.id === initialTab) ? initialTab! : "all",
     TAB_IDS,
   );
 
@@ -219,7 +241,13 @@ export default function SearchView({
     setLoading(true);
     setError(null);
 
-    (deezer ? deezerSearch(query.trim(), 50) : searchTidal(query.trim(), 50))
+    matchProvider(
+      { provider },
+      {
+        tidal: () => searchTidal(query.trim(), 50),
+        deezer: () => deezerSearch(query.trim(), 50),
+      },
+    )
       .then((r) => {
         if (active) setResults(r);
       })
@@ -233,7 +261,7 @@ export default function SearchView({
     return () => {
       active = false;
     };
-  }, [query, deezer]);
+  }, [query, provider]);
 
   const handlePlayTrack = (track: Track, _index: number) => {
     const allTracks = results?.tracks || [];
@@ -286,13 +314,13 @@ export default function SearchView({
         }}
         isFavorited={isFav}
         onFavoriteToggle={
-          deezer
-            ? undefined
-            : (e) => {
+          tidal
+            ? (e) => {
                 e.stopPropagation();
                 if (isFav) removeFavoriteVideo(video.id);
                 else addFavoriteVideo(video.id);
               }
+            : undefined
         }
       />
     );
@@ -341,7 +369,7 @@ export default function SearchView({
               aria-label="Search source"
               className="mr-3 flex items-center bg-th-hl-med rounded-full p-0.5"
             >
-              {(["tidal", "deezer"] as const).map((p) => (
+              {PROVIDERS.map((p) => (
                 <button
                   key={p}
                   role="radio"
@@ -353,7 +381,7 @@ export default function SearchView({
                       : "text-th-text-secondary hover:text-th-text-primary"
                   }`}
                 >
-                  {p === "tidal" ? "TIDAL" : "Deezer"}
+                  {PROVIDER_LABELS[p]}
                 </button>
               ))}
             </div>
@@ -459,9 +487,9 @@ export default function SearchView({
                             })
                           }
                           onContextMenu={
-                            deezer
-                              ? undefined
-                              : (e) => handlePlaylistContextMenu(e, pl)
+                            tidal
+                              ? (e) => handlePlaylistContextMenu(e, pl)
+                              : undefined
                           }
                           onPlay={(e) => {
                             e.stopPropagation();
@@ -473,17 +501,17 @@ export default function SearchView({
                             });
                           }}
                           isFavorited={
-                            !deezer && favoritePlaylistUuids.has(pl.uuid)
+                            tidal && favoritePlaylistUuids.has(pl.uuid)
                           }
                           onFavoriteToggle={
-                            deezer
-                              ? undefined
-                              : (e) => {
+                            tidal
+                              ? (e) => {
                                   e.stopPropagation();
                                   if (favoritePlaylistUuids.has(pl.uuid))
                                     removeFavoritePlaylist(pl.uuid);
                                   else addFavoritePlaylist(pl.uuid, pl);
                                 }
+                              : undefined
                           }
                         />
                       ))}
@@ -516,9 +544,9 @@ export default function SearchView({
                             })
                           }
                           onContextMenu={
-                            deezer
-                              ? undefined
-                              : (e) => handleAlbumContextMenu(e, album)
+                            tidal
+                              ? (e) => handleAlbumContextMenu(e, album)
+                              : undefined
                           }
                           onPlay={(e) => {
                             e.stopPropagation();
@@ -529,18 +557,16 @@ export default function SearchView({
                               cover: album.cover,
                             });
                           }}
-                          isFavorited={
-                            !deezer && favoriteAlbumIds.has(album.id)
-                          }
+                          isFavorited={tidal && favoriteAlbumIds.has(album.id)}
                           onFavoriteToggle={
-                            deezer
-                              ? undefined
-                              : (e) => {
+                            tidal
+                              ? (e) => {
                                   e.stopPropagation();
                                   if (favoriteAlbumIds.has(album.id))
                                     removeFavoriteAlbum(album.id);
                                   else addFavoriteAlbum(album.id, album);
                                 }
+                              : undefined
                           }
                         />
                       ))}
@@ -572,9 +598,9 @@ export default function SearchView({
                             })
                           }
                           onContextMenu={
-                            deezer
-                              ? undefined
-                              : (e) => handleArtistContextMenu(e, artist)
+                            tidal
+                              ? (e) => handleArtistContextMenu(e, artist)
+                              : undefined
                           }
                           onPlay={(e) => {
                             e.stopPropagation();
@@ -678,9 +704,9 @@ export default function SearchView({
                       })
                     }
                     onContextMenu={
-                      deezer
-                        ? undefined
-                        : (e) => handlePlaylistContextMenu(e, pl)
+                      tidal
+                        ? (e) => handlePlaylistContextMenu(e, pl)
+                        : undefined
                     }
                     onPlay={(e) => {
                       e.stopPropagation();
@@ -691,16 +717,16 @@ export default function SearchView({
                         image: pl.image,
                       });
                     }}
-                    isFavorited={!deezer && favoritePlaylistUuids.has(pl.uuid)}
+                    isFavorited={tidal && favoritePlaylistUuids.has(pl.uuid)}
                     onFavoriteToggle={
-                      deezer
-                        ? undefined
-                        : (e) => {
+                      tidal
+                        ? (e) => {
                             e.stopPropagation();
                             if (favoritePlaylistUuids.has(pl.uuid))
                               removeFavoritePlaylist(pl.uuid);
                             else addFavoritePlaylist(pl.uuid, pl);
                           }
+                        : undefined
                     }
                   />
                 ))}
@@ -722,9 +748,9 @@ export default function SearchView({
                       })
                     }
                     onContextMenu={
-                      deezer
-                        ? undefined
-                        : (e) => handleAlbumContextMenu(e, album)
+                      tidal
+                        ? (e) => handleAlbumContextMenu(e, album)
+                        : undefined
                     }
                     onPlay={(e) => {
                       e.stopPropagation();
@@ -735,16 +761,16 @@ export default function SearchView({
                         cover: album.cover,
                       });
                     }}
-                    isFavorited={!deezer && favoriteAlbumIds.has(album.id)}
+                    isFavorited={tidal && favoriteAlbumIds.has(album.id)}
                     onFavoriteToggle={
-                      deezer
-                        ? undefined
-                        : (e) => {
+                      tidal
+                        ? (e) => {
                             e.stopPropagation();
                             if (favoriteAlbumIds.has(album.id))
                               removeFavoriteAlbum(album.id);
                             else addFavoriteAlbum(album.id, album);
                           }
+                        : undefined
                     }
                   />
                 ))}
@@ -765,9 +791,9 @@ export default function SearchView({
                       })
                     }
                     onContextMenu={
-                      deezer
-                        ? undefined
-                        : (e) => handleArtistContextMenu(e, artist)
+                      tidal
+                        ? (e) => handleArtistContextMenu(e, artist)
+                        : undefined
                     }
                     onPlay={(e) => {
                       e.stopPropagation();

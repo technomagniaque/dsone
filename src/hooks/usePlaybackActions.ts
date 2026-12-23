@@ -40,7 +40,7 @@ import {
   videoExpandedAtom,
 } from "../atoms/video";
 import { getMixItems, checkNetworkError } from "../api/tidal";
-import { isDeezer, playCommandFor } from "../lib/provider";
+import { isDeezer, isTidal, playCommandFor, providerOf } from "../lib/provider";
 import { useToast } from "../contexts/ToastContext";
 import { stampQid, stampQids, ensureQid } from "../lib/qid";
 import {
@@ -116,11 +116,12 @@ function buildTrackStartedPayload(
   source: PlaybackSource | null,
   playbackState?: { isShuffle: boolean; repeatMode: number },
 ) {
-  // TIDAL play reporting keys off trackId/source: a Deezer play must not be
-  // reported to TIDAL under a Deezer id. Scrobblers still get the metadata,
+  // TIDAL play reporting keys off trackId/source: another service's play must
+  // not be reported to TIDAL under its own id. Scrobblers still get the metadata,
   // and Deezer's continuous log.listen reporter reads the dedicated deezer*
   // fields below.
   const deezer = isDeezer(track);
+  const tidal = isTidal(track);
   return {
     artist: getTrackArtistDisplay(track),
     artistPrimary: getTrackPrimaryArtist(track),
@@ -131,12 +132,12 @@ function buildTrackStartedPayload(
     trackNumber: track.trackNumber || null,
     chosenByUser,
     isrc: track.isrc || null,
-    trackId: deezer ? null : track.id || null,
+    trackId: tidal ? track.id || null : null,
     // Container the play started from, for TIDAL play-reporting attribution.
-    sourceType: deezer ? null : (source?.type ?? null),
-    sourceId: deezer || source == null ? null : String(source.id),
+    sourceType: tidal ? (source?.type ?? null) : null,
+    sourceId: tidal && source != null ? String(source.id) : null,
     // The backend refuses to report a "deezer" play to TIDAL.
-    provider: deezer ? "deezer" : "tidal",
+    provider: providerOf(track),
     deezerTrackId: deezer ? track.id || null : null,
     deezerSourceType: deezer ? (source?.type ?? null) : null,
     deezerSourceId: deezer && source != null ? String(source.id) : null,
@@ -1224,8 +1225,8 @@ export function usePlaybackActions() {
           }
         } else if (store.get(autoplayAtom)) {
           const current = store.get(currentTrackAtom);
-          // Track radio is a TIDAL mix; a Deezer track has none to follow.
-          if (current && !isDeezer(current)) {
+          // Track radio is a TIDAL mix; other services have none to follow.
+          if (current && isTidal(current)) {
             try {
               const historyIds = new Set(
                 store.get(historyAtom).map((t) => t.id),

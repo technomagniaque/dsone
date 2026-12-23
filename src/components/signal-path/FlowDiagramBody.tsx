@@ -1,4 +1,5 @@
 import { ArrowLeft } from "lucide-react";
+import { isDeezer, PROVIDER_LABELS, providerOf } from "../../lib/provider";
 import {
   amplitudeToSliderPercent,
   conversionState,
@@ -71,11 +72,8 @@ export default function FlowDiagramBody({
         ? 16
         : null;
   const sourceCodec = streamInfo?.codec?.toUpperCase() ?? null;
-  const sourceName =
-    (currentTrack as { provider?: string } | null)?.provider === "deezer"
-      ? "DEEZER"
-      : "TIDAL";
-  const isDeezerFlac = sourceName === "DEEZER" && sourceCodec === "FLAC";
+  const sourceName = PROVIDER_LABELS[providerOf(currentTrack)].toUpperCase();
+  const isDeezerFlac = isDeezer(currentTrack) && sourceCodec === "FLAC";
   const sourceBits = isDeezerFlac
     ? (decodedBits ?? streamInfo?.bitDepth ?? null)
     : (streamInfo?.bitDepth ?? decodedBits);

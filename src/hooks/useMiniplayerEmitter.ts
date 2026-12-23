@@ -20,7 +20,8 @@ import { useDrawer } from "./useDrawer";
 import { useNavigation } from "./useNavigation";
 import { useToast } from "../contexts/ToastContext";
 import { getTrackShareUrl } from "../utils/itemHelpers";
-import { isDeezer } from "../lib/provider";
+import { favoriteTrackIdsAtomFor } from "../atoms/providers";
+import { matchProvider } from "../lib/provider";
 import { deezerViewForSource, getDeezerShareUrl } from "../lib/deezerSources";
 import { deezerFavoriteTrackIdsAtom } from "../atoms/deezer";
 import { emitTo, listen } from "@tauri-apps/api/event";
@@ -67,9 +68,7 @@ export function useMiniplayerEmitter() {
     const shuffle = store.get(shuffleAtom);
     const repeat = store.get(repeatAtom);
     const volume = store.get(volumeAtom);
-    const favoriteIds = store.get(
-      isDeezer(track) ? deezerFavoriteTrackIdsAtom : favoriteTrackIdsAtom,
-    );
+    const favoriteIds = store.get(favoriteTrackIdsAtomFor(track));
     const source =
       store.get(contextSourceAtom) || store.get(playbackSourceAtom);
 
@@ -235,11 +234,7 @@ export function useMiniplayerEmitter() {
           case "toggle-favorite": {
             const track = store.get(currentTrackAtom);
             if (!track) break;
-            const favIds = store.get(
-              isDeezer(track)
-                ? deezerFavoriteTrackIdsAtom
-                : favoriteTrackIdsAtom,
-            );
+            const favIds = store.get(favoriteTrackIdsAtomFor(track));
             if (favIds.has(track.id)) {
               await removeFavoriteTrack(track.id, track);
             } else {
@@ -360,9 +355,10 @@ export function useMiniplayerEmitter() {
             if (shareTrack) {
               try {
                 await navigator.clipboard.writeText(
-                  isDeezer(shareTrack)
-                    ? getDeezerShareUrl("track", shareTrack.id)
-                    : getTrackShareUrl(shareTrack.id),
+                  matchProvider(shareTrack, {
+                    tidal: () => getTrackShareUrl(shareTrack.id),
+                    deezer: () => getDeezerShareUrl("track", shareTrack.id),
+                  }),
                 );
                 showToast("Copied share link to clipboard");
               } catch {

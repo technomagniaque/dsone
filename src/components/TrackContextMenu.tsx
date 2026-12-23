@@ -31,7 +31,7 @@ import {
   deezerRemoveTracksFromPlaylist,
 } from "../api/deezer";
 import { deezerPlaylistsVersionAtom } from "../atoms/deezer";
-import { isDeezer } from "../lib/provider";
+import { isDeezer, isTidal, matchProvider, providerOf } from "../lib/provider";
 import {
   deezerTrackMixPlayable,
   getDeezerShareUrl,
@@ -95,7 +95,10 @@ export default function TrackContextMenu({
 
   const trackSource = track.album
     ? {
-        type: deezer ? "deezer-album" : "album",
+        type: matchProvider(track, {
+          tidal: () => "album",
+          deezer: () => "deezer-album",
+        }),
         id: track.album.id,
         name: track.album.title,
         image: track.album.cover,
@@ -210,12 +213,13 @@ export default function TrackContextMenu({
   const handleRemoveFromPlaylist = useCallback(async () => {
     if (!playlistId) return;
     try {
-      if (deezer) {
-        await deezerRemoveTracksFromPlaylist(Number(playlistId), [track.id]);
-        bumpDeezerPlaylists((v) => v + 1);
-      } else {
-        await removeTrackFromPlaylist(playlistId, index);
-      }
+      await matchProvider<Promise<void>>(track, {
+        tidal: () => removeTrackFromPlaylist(playlistId, index),
+        deezer: async () => {
+          await deezerRemoveTracksFromPlaylist(Number(playlistId), [track.id]);
+          bumpDeezerPlaylists((v) => v + 1);
+        },
+      });
       onTrackRemoved?.(index);
       showToast(`Removed "${trackLabel}" from playlist`);
     } catch (err) {
@@ -225,8 +229,7 @@ export default function TrackContextMenu({
     onClose();
   }, [
     playlistId,
-    deezer,
-    track.id,
+    track,
     index,
     trackLabel,
     removeTrackFromPlaylist,
@@ -238,18 +241,20 @@ export default function TrackContextMenu({
 
   const handleShare = useCallback(async () => {
     try {
-      const url = deezer
-        ? getDeezerShareUrl("track", track.id)
-        : track.itemType === "video"
-          ? getVideoShareUrl(track.id)
-          : getTrackShareUrl(track.id);
+      const url = matchProvider(track, {
+        tidal: () =>
+          track.itemType === "video"
+            ? getVideoShareUrl(track.id)
+            : getTrackShareUrl(track.id),
+        deezer: () => getDeezerShareUrl("track", track.id),
+      });
       await navigator.clipboard.writeText(url);
       showToast("Copied share link to clipboard");
     } catch {
       showToast("Failed to copy link", "error");
     }
     onClose();
-  }, [deezer, track.id, track.itemType, showToast, onClose]);
+  }, [track, showToast, onClose]);
 
   const menuItemClass =
     "w-full flex items-center gap-3 px-4 py-2.5 hover:bg-th-hl-faint transition-colors text-left text-[14px] text-th-text-secondary hover:text-th-text-primary";
@@ -321,7 +326,8 @@ export default function TrackContextMenu({
 
         {/* Go to / Start track radio (not for videos; hidden on TIDAL if mixes is populated but TRACK_MIX is absent) */}
         {track.itemType !== "video" &&
-          (deezer || !track.mixes || !!track.mixes?.TRACK_MIX) && (
+          (deezer ||
+            (isTidal(track) && (!track.mixes || !!track.mixes?.TRACK_MIX))) && (
             <>
               <div className="my-1 border-t border-th-inset" />
               <button
@@ -367,7 +373,7 @@ export default function TrackContextMenu({
       {showPlaylistSubmenu && (
         <AddToPlaylistMenu
           trackIds={[track.id]}
-          provider={deezer ? "deezer" : "tidal"}
+          provider={providerOf(track)}
           anchorRef={playlistBtnRef}
           placement="side"
           onClose={() => {

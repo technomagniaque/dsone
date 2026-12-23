@@ -18,7 +18,7 @@ import AiBadge from "./AiBadge";
 import { findActiveLine, parseLrc, type LrcLine } from "../lib/lrc";
 import { isNavigableSource } from "../lib/playbackSource";
 import { deezerViewForSource } from "../lib/deezerSources";
-import { isDeezer } from "../lib/provider";
+import { isSameTrack, isTidal, matchProvider } from "../lib/provider";
 import {
   useState,
   useEffect,
@@ -846,38 +846,25 @@ const SuggestedTab = memo(function SuggestedTab() {
     setLoading(true);
     setError(null);
 
-    if (isDeezer(currentTrack)) {
-      deezerGetTrackMix(currentTrack.id)
-        .then((mix) => {
-          if (active) setTracks(mix.filter((t) => t.id !== currentTrack.id));
-        })
-        .catch((err) => {
-          if (active) setError(String(err));
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-      return () => {
-        active = false;
-      };
-    }
-
-    const trackMixId = currentTrack.mixes?.TRACK_MIX;
-    if (trackMixId) {
-      getMixItems(trackMixId)
-        .then(({ tracks }) => {
-          if (active) setTracks(tracks);
-        })
-        .catch((err) => {
-          if (active) setError(String(err));
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    } else {
-      setTracks([]);
-      setLoading(false);
-    }
+    matchProvider<Promise<Track[]>>(currentTrack, {
+      tidal: async () => {
+        const mixId = currentTrack.mixes?.TRACK_MIX;
+        return mixId ? (await getMixItems(mixId)).tracks : [];
+      },
+      deezer: async () =>
+        (await deezerGetTrackMix(currentTrack.id)).filter(
+          (t) => t.id !== currentTrack.id,
+        ),
+    })
+      .then((suggested) => {
+        if (active) setTracks(suggested);
+      })
+      .catch((err) => {
+        if (active) setError(String(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
     return () => {
       active = false;
@@ -889,9 +876,10 @@ const SuggestedTab = memo(function SuggestedTab() {
     (track: Track) => {
       const trackSource = track.album
         ? {
-            type: isDeezer(track)
-              ? ("deezer-album" as const)
-              : ("album" as const),
+            type: matchProvider<string>(track, {
+              tidal: () => "album",
+              deezer: () => "deezer-album",
+            }),
             id: track.album.id,
             name: track.album.title,
             image: track.album.cover,
@@ -999,10 +987,7 @@ const SuggestedTab = memo(function SuggestedTab() {
         <SuggestedTrackRow
           key={`sug-${track.id}-${i}`}
           track={track}
-          isActive={
-            currentTrack?.id === track.id &&
-            isDeezer(currentTrack) === isDeezer(track)
-          }
+          isActive={isSameTrack(currentTrack, track)}
           index={i}
           isFav={isTrackFavorite(track)}
           onPlay={playTrack}
@@ -1083,9 +1068,10 @@ const LyricsTab = memo(function LyricsTab() {
     activeLineRef.current = -1;
     setUserScrolled(false);
 
-    const fetchLyrics = isDeezer(currentTrack)
-      ? deezerGetLyrics(currentTrack.id)
-      : getTrackLyrics(currentTrack.id);
+    const fetchLyrics = matchProvider(currentTrack, {
+      tidal: () => getTrackLyrics(currentTrack.id),
+      deezer: () => deezerGetLyrics(currentTrack.id),
+    });
 
     fetchLyrics
       .then((result) => {
@@ -1308,9 +1294,10 @@ const CreditsTab = memo(function CreditsTab() {
     setCreditsError(null);
     setCredits([]);
 
-    const fetchCredits = isDeezer(currentTrack)
-      ? deezerGetTrackCredits(currentTrack.id)
-      : getTrackCredits(currentTrack.id);
+    const fetchCredits = matchProvider(currentTrack, {
+      tidal: () => getTrackCredits(currentTrack.id),
+      deezer: () => deezerGetTrackCredits(currentTrack.id),
+    });
 
     fetchCredits
       .then((result) => {
@@ -1329,10 +1316,10 @@ const CreditsTab = memo(function CreditsTab() {
   }, [currentTrack?.id]);
 
   useEffect(() => {
-    // The bio is TIDAL's; a Deezer artist id means another artist there.
-    const artistId = isDeezer(currentTrack)
-      ? undefined
-      : currentTrack?.artist?.id;
+    // The bio is TIDAL's; another service's artist id means someone else there.
+    const artistId = isTidal(currentTrack)
+      ? currentTrack?.artist?.id
+      : undefined;
     if (!artistId) {
       setBio(null);
       return;

@@ -42,7 +42,13 @@ import {
 } from "../atoms/deezer";
 import { deezerRestoreSession, getDeezerQuality } from "../api/deezer";
 import { loadDeezerFavoriteIds } from "../hooks/useDeezer";
-import { isDeezer } from "../lib/provider";
+import { favoriteTrackIdsAtomFor } from "../atoms/providers";
+import {
+  hasKnownProvider,
+  isDeezer,
+  isTidal,
+  matchProvider,
+} from "../lib/provider";
 import { getDeezerShareUrl } from "../lib/deezerSources";
 import {
   favoriteTrackIdsAtom,
@@ -162,8 +168,12 @@ type RuntimeTrackFields = {
   _contextFrom?: unknown;
 };
 
+/** Drops what cannot be played back, including tracks of a service only a newer
+ *  version knows: they must never be taken for TIDAL ones. */
 function isValidTrack(t: unknown): t is Track {
-  return !!t && typeof (t as Track).id === "number";
+  return (
+    !!t && typeof (t as Track).id === "number" && hasKnownProvider(t as Track)
+  );
 }
 
 function stripRuntimeTrackFields(track: Track): Track {
@@ -658,10 +668,9 @@ export function AppInitializer() {
       const parsed = JSON.parse(raw) as Partial<PlaybackSnapshot>;
       const prefs = readContentPrefs(store);
 
-      const parsedCurrent =
-        parsed.currentTrack && typeof parsed.currentTrack.id === "number"
-          ? stripRuntimeTrackFields(parsed.currentTrack as Track)
-          : null;
+      const parsedCurrent = isValidTrack(parsed.currentTrack)
+        ? stripRuntimeTrackFields(parsed.currentTrack)
+        : null;
       const restoredCurrentTrack =
         parsedCurrent && !isContentBlocked(parsedCurrent, prefs)
           ? parsedCurrent
@@ -669,18 +678,14 @@ export function AppInitializer() {
 
       const restoredQueue = filterSnapshotTracks(
         Array.isArray(parsed.queue)
-          ? parsed.queue
-              .filter((t): t is Track => !!t && typeof t.id === "number")
-              .map(stripRuntimeTrackFields)
+          ? parsed.queue.filter(isValidTrack).map(stripRuntimeTrackFields)
           : [],
         prefs,
       );
 
       const restoredHistory = filterSnapshotTracks(
         Array.isArray(parsed.history)
-          ? parsed.history
-              .filter((t): t is Track => !!t && typeof t.id === "number")
-              .map(stripRuntimeTrackFields)
+          ? parsed.history.filter(isValidTrack).map(stripRuntimeTrackFields)
           : [],
         prefs,
       );
@@ -1028,8 +1033,8 @@ export function AppInitializer() {
 
         if (pending && pending.trackId === trackId) {
           advanceToTrack(pending.track, pending.streamInfo);
-        } else if (advanced && isDeezer(advanced)) {
-          // No TIDAL lookup for a Deezer id; adopt the queued track. The
+        } else if (advanced && !isTidal(advanced)) {
+          // No TIDAL lookup for another service's id; adopt the queued track. The
           // signal-path heartbeat fills in the format.
           advanceToTrack(advanced, { url: "", trackId });
         } else {
@@ -1344,10 +1349,7 @@ export function AppInitializer() {
       if (!track) return;
       if (store.get(currentVideoAtom)) return; // video is current → don't overwrite MPRIS with audio metadata
       const streamInfo = store.get(streamInfoAtom);
-      const deezer = isDeezer(track);
-      const favoriteIds = store.get(
-        deezer ? deezerFavoriteTrackIdsAtom : favoriteTrackIdsAtom,
-      );
+      const favoriteIds = store.get(favoriteTrackIdsAtomFor(track));
       // Track.album has no artist field; fall back to track's own artist.
       const albumArtistName = track.artist?.name || "";
       invoke("update_mpris_metadata", {
@@ -1360,9 +1362,10 @@ export function AppInitializer() {
           durationSecs: track.duration,
           // tidal:// so xesam:url matches advertised SupportedUriSchemes.
           // Share URL stays Discord-only via the separate quality_text path.
-          url: deezer
-            ? getDeezerShareUrl("track", track.id)
-            : `tidal://track/${track.id}`,
+          url: matchProvider(track, {
+            tidal: () => `tidal://track/${track.id}`,
+            deezer: () => getDeezerShareUrl("track", track.id),
+          }),
           qualityText: formatStreamQuality(streamInfo),
           albumArtist: albumArtistName || null,
           trackNumber: track.trackNumber ?? null,

@@ -48,7 +48,7 @@ import VolumeSlider from "./VolumeSlider";
 import { getTrackLyrics } from "../api/tidal";
 import { deezerGetLyrics } from "../api/deezer";
 import { parseLrc, type LrcLine } from "../lib/lrc";
-import { isDeezer } from "../lib/provider";
+import { matchProvider } from "../lib/provider";
 import { themeAtom } from "../atoms/theme";
 
 function useThemeContext() {
@@ -571,9 +571,10 @@ const MaximizedLyrics = memo(function MaximizedLyrics({
     setProvider(null);
     setIsRtl(false);
 
-    const fetchLyrics = isDeezer(currentTrack)
-      ? deezerGetLyrics(currentTrack.id)
-      : getTrackLyrics(currentTrack.id);
+    const fetchLyrics = matchProvider(currentTrack, {
+      tidal: () => getTrackLyrics(currentTrack.id),
+      deezer: () => deezerGetLyrics(currentTrack.id),
+    });
 
     fetchLyrics
       .then((result) => {
