@@ -74,6 +74,8 @@ pub struct SpotifyState {
     pub supported: bool,
     pub phase: Phase,
     pub version: Option<String>,
+    /// Days before Spotify retires the installed version.
+    pub days_left: Option<u32>,
     pub device_name: String,
     /// Start with dsone.
     pub enabled: bool,
@@ -381,7 +383,11 @@ impl SpotifyEngine {
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("PipeWire: {e}"))?;
         let url = bridge.url().to_string();
-        let (child, port) = soloist::spawn(&self.paths, name, NODE)
+        let soloist::Started {
+            child,
+            port,
+            days_left,
+        } = soloist::spawn(&self.paths, name, NODE)
             .await
             .map_err(|e| e.to_string())?;
         let socket = match tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")).await
@@ -403,6 +409,7 @@ impl SpotifyEngine {
                 ..Default::default()
             };
             i.state.playback = Playback::default();
+            i.state.days_left = days_left;
         }
         let _ = commands.send(command("set_volume", json!({ "volume": volume })));
         let task = tokio::spawn(supervise(
@@ -506,7 +513,8 @@ impl SpotifyEngine {
     }
 
     pub async fn set_shuffle(&self, enabled: bool) -> Result<(), String> {
-        self.send("set_shuffle", json!({ "enabled": enabled })).await
+        self.send("set_shuffle", json!({ "enabled": enabled }))
+            .await
     }
 
     /// 0 = off, 1 = the whole list, 2 = this track. Two commands, in the order
@@ -844,10 +852,11 @@ mod tests {
     async fn a_busy_sound_card_stops_spotify_and_says_why() {
         let mut r = Rig::new(true);
         assert_eq!(r.status("playing").await, ["begin u"]);
-        let i = lock(&r.inner);
-        assert!(!i.state.active);
-        assert_eq!(i.state.error.as_deref(), Some("device_busy"));
-        drop(i);
+        {
+            let i = lock(&r.inner);
+            assert!(!i.state.active);
+            assert_eq!(i.state.error.as_deref(), Some("device_busy"));
+        }
         assert!(r.sent.try_recv().unwrap().contains("\"pause\""));
         // No loop: "playing" is ignored until Soloist has paused.
         assert!(r.status("playing").await.is_empty());

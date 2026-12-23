@@ -176,8 +176,12 @@ export default function SpotifySetup() {
             </button>
           </SettingRow>
           <SettingRow
-            title="Soloist"
-            subtitle={`${state.version ?? "Unknown version"}. Spotify retires each version after 90 days.`}
+            title={state.version ?? "Soloist"}
+            subtitle={
+              state.daysLeft === null
+                ? "Spotify retires each version after 90 days."
+                : `This version works for ${state.daysLeft} more days, then needs an update.`
+            }
           >
             <button
               type="button"

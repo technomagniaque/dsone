@@ -47,6 +47,8 @@ export interface SpotifyState {
   supported: boolean;
   phase: SpotifyPhase;
   version: string | null;
+  /** Days before Spotify retires the installed version. */
+  daysLeft: number | null;
   deviceName: string;
   enabled: boolean;
   error: string | null;
