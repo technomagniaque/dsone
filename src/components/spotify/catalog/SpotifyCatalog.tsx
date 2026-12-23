@@ -16,6 +16,7 @@ import {
   type LibraryTab,
 } from "../../../atoms/spotifyCatalog";
 import { useToast } from "../../../contexts/ToastContext";
+import { saveSearchHistory } from "../../../lib/searchHistory";
 import { safeErrorMessage } from "../../../lib/errorUtils";
 import ConnectLibrary from "./ConnectLibrary";
 import { EntryList, Failure, Loading } from "./parts";
@@ -111,6 +112,8 @@ export default function SpotifyCatalog() {
   const disconnect = () =>
     catalogDisconnect().then(
       (c) => {
+        // Like signing out of TIDAL or Deezer.
+        saveSearchHistory("spotify", []);
         setSaved({});
         setQuery("");
         setConnection(c);
