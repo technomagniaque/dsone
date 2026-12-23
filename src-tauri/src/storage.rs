@@ -36,6 +36,11 @@ pub enum OldVersions {
 }
 
 /// `None` keeps the single `settings.json`, and never migrates.
+///
+/// Once released, `KeepSignedIn` may become `SignInAgain`, never the reverse:
+/// `SignInAgain` lets the old places go stale, and `KeepSignedIn` trusts them
+/// over the new ones. It would put back an old Deezer session, or sign out of
+/// Deezer if there is none, and bring back an old queue.
 pub const SEPARATE_STORAGE: Option<OldVersions> = None;
 
 /// Some of the settings, in a file of their own.
