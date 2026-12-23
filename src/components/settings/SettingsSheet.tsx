@@ -1,3 +1,4 @@
+import { useAtomValue } from "jotai";
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   X,
@@ -30,6 +31,8 @@ import McpTab from "./McpTab";
 import OverlayTab from "./OverlayTab";
 import DeezerTab from "./DeezerTab";
 import TidalTab from "./TidalTab";
+import { availableServicesAtom } from "../../atoms/service";
+import { PROVIDERS } from "../../lib/provider";
 import SpotifySetup from "../spotify/SpotifySetup";
 
 export type TabId =
@@ -110,6 +113,9 @@ export default function SettingsSheet({
   initialTab?: TabId;
 }) {
   const [active, setActive] = useState<TabId>(initialTab);
+  const services = useAtomValue(availableServicesAtom);
+  const isOffered = (id: TabId) =>
+    !PROVIDERS.some((p) => p === id && !services.includes(p));
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -155,30 +161,32 @@ export default function SettingsSheet({
                 <p className="text-[9.5px] font-bold tracking-[1.1px] uppercase text-th-text-faint px-[11px] mt-3.5 mb-1 first:mt-0.5">
                   {group.label}
                 </p>
-                {group.tabs.map(({ id, label, icon: Icon }) => {
-                  const on = active === id;
-                  return (
-                    <button
-                      key={id}
-                      onClick={() => setActive(id)}
-                      className={`relative flex items-center gap-3 px-[13px] py-2.5 rounded-md text-left text-[14px] transition-colors ${
-                        on
-                          ? "bg-th-accent/10 text-th-accent"
-                          : "text-th-text-secondary hover:bg-th-inset/50"
-                      }`}
-                    >
-                      {on && (
-                        <span className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full bg-th-accent" />
-                      )}
-                      {id === "discord" ? (
-                        <DiscordGlyph size={17} />
-                      ) : (
-                        <Icon size={17} className="shrink-0" />
-                      )}
-                      {label}
-                    </button>
-                  );
-                })}
+                {group.tabs
+                  .filter(({ id }) => isOffered(id))
+                  .map(({ id, label, icon: Icon }) => {
+                    const on = active === id;
+                    return (
+                      <button
+                        key={id}
+                        onClick={() => setActive(id)}
+                        className={`relative flex items-center gap-3 px-[13px] py-2.5 rounded-md text-left text-[14px] transition-colors ${
+                          on
+                            ? "bg-th-accent/10 text-th-accent"
+                            : "text-th-text-secondary hover:bg-th-inset/50"
+                        }`}
+                      >
+                        {on && (
+                          <span className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full bg-th-accent" />
+                        )}
+                        {id === "discord" ? (
+                          <DiscordGlyph size={17} />
+                        ) : (
+                          <Icon size={17} className="shrink-0" />
+                        )}
+                        {label}
+                      </button>
+                    );
+                  })}
               </Fragment>
             ))}
           </nav>
