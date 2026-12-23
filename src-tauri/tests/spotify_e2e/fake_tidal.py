@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Just enough of TIDAL for dsone to play the test signal from it. The real one
-is never reached: the container has no network, only these names in its hosts.
+"""Just enough of TIDAL for dsone to play the test signal from it, and of
+Spotify's web API for the pictures. The real ones are never reached: the
+container has no network, only these names in its hosts.
 
 fake_tidal.py FOLDER   writes FOLDER/ca.pem, for SSL_CERT_FILE."""
 
@@ -72,9 +73,37 @@ class Audio(BaseHTTPRequestHandler):
         pass
 
 
+def thing(kind, n, name, **more):
+    """An entry of Spotify's catalogue; everything in it is made up."""
+    uri = f"spotify:{kind}:" + kind[0] * 19 + f"{n:03d}"
+    return {"uri": uri, "id": uri.split(":")[2], "name": name, "images": [], **more}
+
+
+def spotify(path):
+    by = {"artists": [thing("artist", 1, "Made-up Artist")]}
+    lists = {
+        "playlists": [thing("playlist", n, f"Test playlist {n}", items={"total": 10 * n},
+                            owner={"display_name": "tester"}) for n in range(1, 7)],
+        "albums": [{"album": thing("album", n, f"Test album {n}", total_tracks=9 + n,
+                                   release_date=f"20{10 + n}-01-01", **by)} for n in range(1, 7)],
+        "tracks": [{"track": thing("track", n, f"Test signal {n}", duration_ms=200000 + 7000 * n,
+                                   album=thing("album", n, f"Test album {n}"), **by)}
+                   for n in range(1, 13)],
+    }
+    if path.startswith("/api/token"):
+        return {"access_token": "test", "token_type": "Bearer", "expires_in": 3600,
+                "refresh_token": "test"}
+    items = next((v for k, v in lists.items() if path.startswith(f"/v1/me/{k}")), [])
+    return {"items": items, "total": len(items), "offset": 0, "next": None,
+            "id": "tester", "display_name": "tester"}
+
+
 class Api(BaseHTTPRequestHandler):
     def reply(self):
-        if m := re.search(r"/tracks/(\d+)/playbackinfo", self.path):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if "spotify.com" in self.headers.get("Host", ""):
+            body = spotify(self.path)
+        elif m := re.search(r"/tracks/(\d+)/playbackinfo", self.path):
             manifest = {"urls": [f"http://127.0.0.1:{AUDIO_PORT}/{m[1]}.wav"], "codecs": "flac",
                         "mimeType": "audio/flac", "encryptionType": "NONE"}
             body = {"trackId": int(m[1]), "manifestMimeType": "application/vnd.tidal.bts",
@@ -99,7 +128,9 @@ class Api(BaseHTTPRequestHandler):
 
 def certificate(folder):
     """A throwaway authority that only this container trusts."""
-    names = ",".join(f"DNS:{n}.tidal.com" for n in ("api", "auth", "openapi"))
+    names = ",".join("DNS:" + n for n in (
+        "api.tidal.com", "auth.tidal.com", "openapi.tidal.com",
+        "accounts.spotify.com", "api.spotify.com"))
     subprocess.check_call(
         ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
          "-nodes", "-days", "2", "-subj", "/CN=test", "-addext", f"subjectAltName={names}",

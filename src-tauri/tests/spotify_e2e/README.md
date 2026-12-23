@@ -21,7 +21,8 @@ python3 src-tauri/tests/spotify_e2e/scenarios.py $BIN /tmp/d
 
 The folder must not exist yet. `scenarios.py` plays a fake TIDAL: run the
 container with `--network none --shm-size 1g` and
-`--add-host NAME.tidal.com:127.0.0.1` for `api`, `auth` and `openapi`.
+`--add-host NAME.tidal.com:127.0.0.1` for `api`, `auth` and `openapi`. `screens.py` also needs `api.spotify.com` and
+`accounts.spotify.com`.
 
 | File | Role |
 | --- | --- |
@@ -30,6 +31,7 @@ container with `--network none --shm-size 1g` and
 | `scenarios.py` | hand-over between services, crashes, busy card |
 | `fake_soloist.py`, `fake_sound.c` | Soloist's commands, reports and sound |
 | `fake_tidal.py` | the few TIDAL answers playback needs |
+| `screens.py` | pictures of the Spotify screens, scale 2 |
 | `test_card.c` | the recording card: own clock (`ppm`), busy, underruns, pause |
 | `signal.h`, `signal_check.py` | the signal and its decoder |
 
