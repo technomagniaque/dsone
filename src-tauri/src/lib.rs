@@ -285,6 +285,8 @@ pub struct AppState {
     pub deezer: Arc<deezer::DeezerClient>,
     /// Spotify, played by its own player into our audio engine.
     pub spotify: Arc<spotify::SpotifyEngine>,
+    /// Spotify's catalogue and the user's library (optional).
+    pub spotify_catalog: Arc<spotify::webapi::WebApi>,
 }
 
 /// The config directory, resolvable before `AppState` exists — `main.rs` needs
@@ -532,9 +534,15 @@ impl AppState {
             proxied_http.clone(),
             Arc::new(commands::spotify::AppHost(app_handle.clone())),
         ));
+        let spotify_catalog = Arc::new(spotify::webapi::WebApi::new(
+            &config_dir,
+            Arc::clone(&crypto),
+            proxied_http.clone(),
+        ));
 
         Self {
             spotify,
+            spotify_catalog,
             deezer,
             deezer_reporter,
             audio_player,
@@ -1167,6 +1175,18 @@ pub fn run() {
             commands::spotify::spotify_previous,
             commands::spotify::spotify_set_shuffle,
             commands::spotify::spotify_set_repeat,
+            commands::spotify_catalog::spotify_catalog_connection,
+            commands::spotify_catalog::spotify_catalog_connect,
+            commands::spotify_catalog::spotify_catalog_cancel,
+            commands::spotify_catalog::spotify_catalog_disconnect,
+            commands::spotify_catalog::spotify_catalog_search,
+            commands::spotify_catalog::spotify_catalog_collection,
+            commands::spotify_catalog::spotify_catalog_tracks,
+            commands::spotify_catalog::spotify_catalog_artist,
+            commands::spotify_catalog::spotify_catalog_artist_albums,
+            commands::spotify_catalog::spotify_catalog_saved,
+            commands::spotify_catalog::spotify_catalog_contains,
+            commands::spotify_catalog::spotify_catalog_set_saved,
             // deezer
             commands::deezer::deezer_login,
             commands::deezer::start_deezer_login_window,
