@@ -55,7 +55,8 @@ RUN sed -i 's/"webkit2gtk4\.1"/"libwebkit2gtk-4_1-0"/' src-tauri/tauri.conf.json
     && sed -i 's/"gstreamer1-plugin-libav"/"gstreamer-plugins-libav"/' src-tauri/tauri.conf.json \
     && sed -i 's/"libsecret"/"libsecret-1-0"/' src-tauri/tauri.conf.json \
     && sed -i 's/"librsvg2"/"librsvg-2-2"/' src-tauri/tauri.conf.json \
-    && sed -i 's/"pipewire-gstreamer"/"gstreamer-plugin-pipewire"/' src-tauri/tauri.conf.json
+    && sed -i 's/"pipewire-gstreamer"/"gstreamer-plugin-pipewire"/' src-tauri/tauri.conf.json \
+    && sed -i 's/"pipewire-libs"/"libpipewire-0_3-0"/' src-tauri/tauri.conf.json
 
 RUN --mount=type=cache,id=sone-opensuse-registry,target=/root/.cargo/registry \
     --mount=type=cache,id=sone-opensuse-git,target=/root/.cargo/git \

@@ -10,7 +10,7 @@ import pathlib
 import statistics
 import time
 
-from bench import RATE, Bench, Card, now, wait_for
+from bench import RATE, Bench, Card, Desktop, now, wait_for
 
 URI = "spotify:track:" + "t" * 19
 
@@ -86,7 +86,8 @@ def pauses(bench, card, tries=6):
 
 
 def one_buffer(bench, card, ms):
-    bench.exclusive(ms)
+    if ms:
+        bench.exclusive(ms)
     t0, mark = now(), card.total()
     bench.call("spotify_play", uri=URI + "001")
     t0 = bench.sent
@@ -132,6 +133,24 @@ def endurance(bench, card, minutes):
     }
 
 
+def desktop_endurance(bench, card, minutes):
+    """Losses on the desktop's output: every frame is there, once."""
+    bench.call("spotify_play", uri=URI + "050")
+    mark = card.total()
+    time.sleep(minutes * 60)
+    pieces = card.pieces(mark)
+    good = [p for p in pieces if p[2] >= 50]
+    return {
+        "minutes": round(sum(p[1] for p in good) / RATE / 60, 2),
+        "holes": sum(not (b[0] == a[0] + a[1] and (b[2], b[3]) in
+                          ((a[2], a[3] + a[1]), (a[2] + 1, 0)))
+                     for a, b in zip(good, good[1:])),
+        "broken_frames": sum(p[1] for p in pieces if p[2] == -2),
+        "dsone_lost_frames": bench.spotify()["lostFrames"],
+        "pieces": show(pieces)[:12],
+    }
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("binary")
@@ -139,10 +158,11 @@ def main():
     a.add_argument("--minutes", type=float, default=10)
     a.add_argument("--buffers", default="100,500,1000")
     a.add_argument("--card", default="")
+    a.add_argument("--desktop", action="store_true", help="the normal output, not the card")
     a.add_argument("--skip-ms", default="0")
     a.add_argument("--track-seconds", default="1200")
     o = a.parse_args()
-    bench = Bench(o.binary, o.folder, card=o.card, env={
+    bench = Bench(o.binary, o.folder, card=o.card, rate=RATE if o.desktop else 48000, env={
         "FAKE_SKIP_MS": o.skip_ms, "FAKE_TRACK_SECONDS": o.track_seconds})
     results = {}
     try:
@@ -150,13 +170,15 @@ def main():
         bench.start()
         bench.call("spotify_save_key", key="not-a-real-key")
         wait_for("Soloist", lambda: bench.spotify()["playback"]["loggedIn"])
-        card = Card(bench)
+        card = Desktop(bench) if o.desktop else Card(bench)
         results["delays"] = []
+        if o.desktop and o.buffers:
+            o.buffers = "0"
         for ms in filter(None, o.buffers.split(",")):
             results["delays"].append(one_buffer(bench, card, int(ms)))
             print(json.dumps(results["delays"][-1]), flush=True)
         if o.minutes:
-            results["endurance"] = endurance(bench, card, o.minutes)
+            results["endurance"] = (desktop_endurance if o.desktop else endurance)(bench, card, o.minutes)
             print(json.dumps(results["endurance"]), flush=True)
     finally:
         bench.stop()

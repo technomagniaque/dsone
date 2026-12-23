@@ -9,6 +9,7 @@ import pathlib
 import shutil
 import signal
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -33,12 +34,14 @@ def wait_for(what, test, limit=30.0, step=0.05):
 
 
 class Bench:
-    def __init__(self, binary, folder, env=None, card="", scale=1):
-        """`card`: extra options of the test card, e.g. "ppm 200 pause 0"."""
+    def __init__(self, binary, folder, env=None, card="", scale=1, rate=48000):
+        """`card`: extra options of the test card, e.g. "ppm 200 pause 0".
+        `rate`: of the desktop. At 44100 its output can be decoded too."""
         self.dir = pathlib.Path(folder)
         self.binary = binary
         self.processes = []
         self.scale = scale
+        self.rate = rate
         for d in ("run", "home", "config", "data", "cache", "tools"):
             (self.dir / d).mkdir(parents=True, mode=0o700)
         self.record = self.dir / "card.raw"
@@ -96,15 +99,21 @@ class Bench:
         return p
 
     def start_pipewire(self):
+        conf = self.dir / "config/pipewire/pipewire.conf.d"
+        conf.mkdir(parents=True, exist_ok=True)
+        (conf / "rate.conf").write_text(
+            f"context.properties = {{ default.clock.rate = {self.rate} "
+            f"default.clock.allowed-rates = [ {self.rate} ] }}\n")
         self.pipewire = self.spawn("pipewire", "pipewire")
         wait_for("PipeWire", (self.dir / "run/pipewire-0").exists)
         self.wireplumber = self.spawn("wireplumber", "wireplumber")
         self.pulse = self.spawn("pipewire-pulse", "pipewire-pulse")
-        # The desktop's sound card: 48 kHz, as most are.
+        # The desktop's sound card.
         subprocess.check_call(
             ["pw-cli", "create-node", "adapter",
              "{ factory.name=support.null-audio-sink node.name=desktop media.class=Audio/Sink "
-             "object.linger=true audio.position=[FL FR] audio.rate=48000 "
+             "object.linger=true audio.position=[FL FR] "
+             f"audio.rate={self.rate} "
              "monitor.channel-volumes=false priority.session=1000 }"],
             env=self.env, stdout=subprocess.DEVNULL)
 
@@ -242,3 +251,30 @@ class Card:
 
     def last_sound_before_pause(self, since):
         return next((t for t, e, _ in self.events() if t > since and e in ("pause", "stop")), None)
+
+
+class Desktop(Card):
+    """What the desktop's sound card got: every program mixed. Times are good to
+    one cycle of PipeWire (about 20 ms)."""
+
+    def __init__(self, bench):
+        self.path = bench.dir / f"desktop-{time.monotonic_ns()}.raw"
+        self.path.touch()
+        self.seen = [(now(), 0)]
+        self.process = bench.spawn(
+            "pw-record", "pw-record", "--raw", "--target", "desktop", "-P",
+            "{ stream.capture.sink=true }", "--format", "s32", "--rate", str(bench.rate),
+            "--channels", "2", str(self.path))
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def watch(self):
+        while self.process.poll() is None:
+            if (n := self.total()) != self.seen[-1][1]:
+                self.seen.append((now(), n))
+            time.sleep(0.003)
+
+    def events(self):
+        return []
+
+    def time_of(self, frame):
+        return next((t for t, n in self.seen if n > frame), None)
