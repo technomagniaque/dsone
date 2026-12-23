@@ -506,9 +506,7 @@ export default function AlbumView({
                     : "text-th-text-muted hover:text-th-text-primary"
                 }`}
                 title={
-                  albumFavorited
-                    ? "Remove from favorites"
-                    : "Add to favorites"
+                  albumFavorited ? "Remove from favorites" : "Add to favorites"
                 }
                 aria-label={
                   albumFavorited ? "Unfavorite album" : "Favorite album"

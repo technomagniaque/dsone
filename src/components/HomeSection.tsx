@@ -360,7 +360,9 @@ export default function HomeSection({ section }: HomeSectionProps) {
                   subtitleOverride={promo.shortSubHeader ?? ""}
                   imageOverride={
                     <TidalImage
-                      src={getTidalPromoImageUrl(promo.imageURL || promo.imageId)}
+                      src={getTidalPromoImageUrl(
+                        promo.imageURL || promo.imageId,
+                      )}
                       alt={promoTitle}
                       className="w-full h-full object-cover transform group-hover:scale-105 transition-transform duration-500"
                     />
@@ -480,7 +482,9 @@ export default function HomeSection({ section }: HomeSectionProps) {
                 isArtist={isArtist}
                 isFavorited={isFavorited}
                 onFavoriteToggle={onFavoriteToggle}
-                widthClass={isVideo ? "card-scroll-item-video" : "card-scroll-item"}
+                widthClass={
+                  isVideo ? "card-scroll-item-video" : "card-scroll-item"
+                }
                 {...(myTracks && {
                   titleOverride: "Loved Tracks",
                   imageOverride: (
