@@ -2,8 +2,9 @@ import { useCallback, startTransition } from "react";
 import { useSetAtom, useStore } from "jotai";
 import { currentViewAtom } from "../atoms/navigation";
 import { currentServiceAtom } from "../atoms/service";
+import { catalogQueryAtom } from "../atoms/spotifyCatalog";
 import { drawerOpenAtom, maximizedPlayerAtom } from "../atoms/ui";
-import { isTidal } from "../lib/provider";
+import { isSpotify, isTidal } from "../lib/provider";
 import { pushView } from "../lib/scrollMemory";
 import { homeView } from "../lib/serviceViews";
 import type { AppView, ProfilePlaylist, Provider } from "../types";
@@ -87,9 +88,16 @@ export function useNavigation() {
 
   const navigateToSearch = useCallback(
     (query: string, provider?: Provider) => {
+      // Spotify is searched on its own page, which also has the steps to
+      // connect it; the search then runs once they are done.
+      if (isSpotify({ provider })) {
+        store.set(catalogQueryAtom, query);
+        navigate(homeView("spotify"));
+        return;
+      }
       navigate({ type: "search", query, ...providerField(provider) });
     },
-    [navigate],
+    [navigate, store],
   );
 
   const navigateToViewAll = useCallback(

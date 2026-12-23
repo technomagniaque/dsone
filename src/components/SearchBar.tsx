@@ -32,6 +32,8 @@ import { deezerUserAtom } from "../atoms/deezer";
 import { currentServiceAtom } from "../atoms/service";
 
 const MAX_HISTORY = 10;
+const NO_TEXTS: SuggestionTextItem[] = [];
+const NO_HITS: DirectHitItem[] = [];
 
 export default function SearchBar() {
   const { playSingle } = usePlaybackActions();
@@ -47,19 +49,22 @@ export default function SearchBar() {
   // Enter instead of firing requests TIDAL would refuse.
   const tidalSignedIn = useAtomValue(isAuthenticatedAtom);
 
-  const service = resolveSearchProvider(
-    useAtomValue(currentServiceAtom),
+  const browsed = useAtomValue(currentServiceAtom);
+  const catalogue = resolveSearchProvider(
+    browsed,
     tidalSignedIn,
     !!useAtomValue(deezerUserAtom),
   );
+  const service = browsed === "spotify" ? browsed : catalogue;
   const suggests = tidalSignedIn && service === "tidal";
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [textSuggestions, setTextSuggestions] = useState<SuggestionTextItem[]>(
-    [],
-  );
-  const [directHits, setDirectHits] = useState<DirectHitItem[]>([]);
+  const [foundTexts, setTextSuggestions] = useState<SuggestionTextItem[]>([]);
+  const [foundHits, setDirectHits] = useState<DirectHitItem[]>([]);
+  // Also hides what was found, or still arrives, once another service is shown.
+  const textSuggestions = suggests ? foundTexts : NO_TEXTS;
+  const directHits = suggests ? foundHits : NO_HITS;
   const [searching, setSearching] = useState(false);
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   useEffect(() => setSearchHistory(loadSearchHistory(service)), [service]);
