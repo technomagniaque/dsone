@@ -86,14 +86,16 @@ class Player:
             except websockets.ConnectionClosed:
                 pass
 
-    async def jump(self, track, position):
+    async def jump(self, track, position, status="playing"):
         """What a skip or a seek does: the old audio may go on for a moment."""
         if SKIP:
             await asyncio.sleep(SKIP)
         changed = track != self.track
         self.track = track
-        self.move(position, "playing")
+        self.move(position, status)
         self.tell(f"play {track} {int(position * RATE)}")
+        if self.status != "playing":
+            self.tell("pause")
         log({"heard": track, "frame": int(position * RATE)})
         if changed:
             await self.send({"type": "track_changed", "item": track_entity(track)})
@@ -125,7 +127,7 @@ class Player:
         elif name == "skip_prev":
             await self.jump(max(1, self.track - 1), 0.0)
         elif name == "seek":
-            await self.jump(self.track, m["position_ms"] / 1000)
+            await self.jump(self.track, m["position_ms"] / 1000, self.status)
         elif name == "set_volume":
             self.volume = m["volume"]
             await self.send({"type": "volume_changed", "volume": self.volume})

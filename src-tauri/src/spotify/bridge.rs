@@ -28,6 +28,8 @@ use pipewire as pw;
 use pw::stream::StreamFlags;
 use spa::pod::{serialize::PodSerializer, Object, Pod, Value};
 
+use super::gate::Gate;
+
 pub const RATE: u32 = 44_100;
 /// Two channels of `f32`, as Soloist sends them.
 const FRAME_IN: usize = 8;
@@ -54,6 +56,7 @@ struct Shared {
     closing: AtomicBool,
     /// The PipeWire side is gone (server restarted, or an error).
     dead: AtomicBool,
+    gate: Arc<Gate>,
     frames: AtomicU64,
     lost: AtomicU64,
     inexact: AtomicU64,
@@ -74,6 +77,10 @@ pub struct BridgeStats {
 impl Shared {
     /// Append interleaved stereo `f32` frames, converted to 24-bit integers.
     fn push(&self, input: &[u8]) {
+        // The end of a cycle started before a jump: the old track.
+        if self.gate.is_shut() {
+            return;
+        }
         let frames = input.len() / FRAME_IN;
         let mut out = Vec::with_capacity(frames * FRAME_OUT);
         let mut inexact = 0u64;
@@ -100,15 +107,28 @@ impl Shared {
         self.filled.notify_all();
     }
 
-    fn take(&self, buf: &mut Vec<u8>) -> bool {
+    fn take(&self, me: u64, buf: &mut Vec<u8>) -> bool {
         let q = self.queue.lock().unwrap_or_else(|p| p.into_inner());
         let (mut q, _) = self
             .filled
-            .wait_timeout_while(q, Duration::from_millis(200), |q| q.is_empty())
+            .wait_timeout_while(q, Duration::from_millis(200), |q| {
+                q.is_empty() && self.reader.load(SeqCst) == me
+            })
             .unwrap_or_else(|p| p.into_inner());
         buf.clear();
-        buf.extend(q.drain(..));
+        // A replaced reader must not take the start of the new stream.
+        if self.reader.load(SeqCst) == me {
+            buf.extend(q.drain(..));
+        }
         !buf.is_empty()
+    }
+
+    fn new_reader(&self) -> u64 {
+        let mut q = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+        q.clear();
+        let me = self.reader.fetch_add(1, SeqCst) + 1;
+        self.filled.notify_all();
+        me
     }
 
     fn clear(&self) {
@@ -121,6 +141,7 @@ impl Shared {
     fn wants_cycle(&self, since_last: Option<Duration>) -> bool {
         let pending = self.in_cycle.load(SeqCst) && since_last.is_some_and(|t| t < LOST_CYCLE);
         self.reading.load(SeqCst)
+            && self.gate.lets_through()
             && !pending
             && self.queue.lock().unwrap_or_else(|p| p.into_inner()).len()
                 <= RESERVE - QUANTUM * FRAME_OUT
@@ -186,14 +207,14 @@ fn serve(mut c: TcpStream, path: &str, s: &Shared) -> std::io::Result<()> {
     }
     // The newest reader wins: a rebuilt pipeline connects before the old one
     // has let go.
-    let me = s.reader.fetch_add(1, SeqCst) + 1;
-    s.clear();
+    let me = s.new_reader();
     s.reading.store(true, SeqCst);
+    s.gate.reader_arrived();
     let result = (|| {
         c.write_all(&wav_header())?;
         let mut block = Vec::new();
         while s.reader.load(SeqCst) == me && !s.closing.load(SeqCst) {
-            if s.take(&mut block) {
+            if s.take(me, &mut block) {
                 // Blocks while the reader is full: that is the clock.
                 c.write_all(&block)?;
             } else if has_left(&c)? {
@@ -232,8 +253,11 @@ pub struct Bridge {
 
 impl Bridge {
     /// Creates the node `node_name` and its loopback stream.
-    pub fn start(node_name: &str) -> Result<Self, String> {
-        let shared = Arc::new(Shared::default());
+    pub fn start(node_name: &str, gate: Arc<Gate>) -> Result<Self, String> {
+        let shared = Arc::new(Shared {
+            gate,
+            ..Default::default()
+        });
         let listener =
             TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("loopback stream: {e}"))?;
         let port = listener
@@ -548,11 +572,11 @@ mod tests {
         let s = Shared::default();
         s.push(&f32_frames(&[1.0 / 8_388_608.0, -1.0 / 8_388_608.0]));
         let mut out = Vec::new();
-        assert!(s.take(&mut out));
+        assert!(s.take(0, &mut out));
         assert_eq!(out, [1, 0, 0, 0xff, 0xff, 0xff]);
         assert_eq!(s.frames.load(SeqCst), 1);
         assert_eq!(s.inexact.load(SeqCst), 0);
-        assert!(!s.take(&mut out));
+        assert!(!s.take(0, &mut out));
     }
 
     #[test]
@@ -572,6 +596,30 @@ mod tests {
         assert!(s.wants_cycle(None));
         s.push(&f32_frames(&vec![0.0; 4 * QUANTUM * 2]));
         assert!(!s.wants_cycle(None));
+    }
+
+    #[test]
+    fn a_reader_that_was_replaced_takes_nothing() {
+        let s = Shared::default();
+        let old = s.new_reader();
+        std::thread::scope(|t| {
+            let waiting = t.spawn(|| s.take(old, &mut Vec::new()));
+            std::thread::sleep(Duration::from_millis(50));
+            let new = s.new_reader();
+            s.push(&f32_frames(&[0.5, 0.5]));
+            assert!(!waiting.join().unwrap(), "the new stream lost its start");
+            assert!(s.take(new, &mut Vec::new()));
+        });
+    }
+
+    #[test]
+    fn nothing_of_the_old_track_passes_during_a_jump() {
+        let s = Shared::default();
+        s.reading.store(true, SeqCst);
+        s.gate.shut(false);
+        assert!(!s.wants_cycle(None));
+        s.push(&f32_frames(&[0.5, 0.5]));
+        assert!(s.queue.lock().unwrap().is_empty());
     }
 
     #[test]
