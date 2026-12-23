@@ -19,6 +19,8 @@ RUN zypper --non-interactive refresh && \
     gstreamer-plugins-bad \
     gstreamer-plugins-libav \
     alsa-devel \
+    pipewire-devel \
+    clang-devel \
     libsecret-devel \
     patchelf \
     xdg-utils \
