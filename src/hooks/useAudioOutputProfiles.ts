@@ -146,16 +146,13 @@ export function useAudioOutputProfiles(externalConfig?: AudioOutputConfig) {
     [exclusiveMode, bitPerfect, exclusiveDevice, showToast],
   );
 
-  const deleteProfile = useCallback(
-    (id: string) => {
-      setProfiles((prev) => {
-        const next = removeAudioOutputProfile(prev, id);
-        saveAudioOutputProfiles(next);
-        return next;
-      });
-    },
-    [],
-  );
+  const deleteProfile = useCallback((id: string) => {
+    setProfiles((prev) => {
+      const next = removeAudioOutputProfile(prev, id);
+      saveAudioOutputProfiles(next);
+      return next;
+    });
+  }, []);
 
   return {
     profiles,

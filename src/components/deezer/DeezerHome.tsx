@@ -293,12 +293,16 @@ export default function DeezerHome() {
                 <button
                   onClick={() =>
                     setPlaylistsLimit((n) =>
-                      n >= playlists.length ? 12 : Math.min(playlists.length, n + 24),
+                      n >= playlists.length
+                        ? 12
+                        : Math.min(playlists.length, n + 24),
                     )
                   }
                   className="text-xs font-semibold text-th-text-secondary hover:text-th-text-primary transition-colors"
                 >
-                  {playlistsLimit >= playlists.length ? "Show less" : "Show more"}
+                  {playlistsLimit >= playlists.length
+                    ? "Show less"
+                    : "Show more"}
                 </button>
               )}
               <button
@@ -418,7 +422,9 @@ export default function DeezerHome() {
                 <button
                   onClick={() =>
                     setArtistsLimit((n) =>
-                      n >= artists.length ? 12 : Math.min(artists.length, n + 24),
+                      n >= artists.length
+                        ? 12
+                        : Math.min(artists.length, n + 24),
                     )
                   }
                   className="text-xs font-semibold text-th-text-secondary hover:text-th-text-primary transition-colors"

@@ -5,8 +5,8 @@ import { usePlaybackActions } from "./usePlaybackActions";
 import { getInterpolatedPosition, notifySeek } from "../lib/playbackPosition";
 
 interface UseProgressScrubOptions {
-  /** Ref to signal parent that a drag is in progress (for auto-hide) */
-  isDraggingRef?: React.MutableRefObject<boolean>;
+  /** Tells the parent when a drag starts and stops (for auto-hide) */
+  onDragChange?: (dragging: boolean) => void;
   /** Callback when drag ends (for resetting auto-hide timer) */
   onDragEnd?: () => void;
 }
@@ -16,8 +16,8 @@ export function useProgressScrub(options?: UseProgressScrubOptions) {
   const isPlaying = useAtomValue(isPlayingAtom);
   const { seekTo } = usePlaybackActions();
 
-  // Destructure options for stable deps (refs are stable, useCallback fns are stable)
-  const isDraggingRef = options?.isDraggingRef;
+  // Destructure options for stable deps (callers pass useCallback fns)
+  const onDragChange = options?.onDragChange;
   const onDragEnd = options?.onDragEnd;
 
   const [currentTime, setCurrentTime] = useState(0);
@@ -81,7 +81,7 @@ export function useProgressScrub(options?: UseProgressScrubOptions) {
     (e: React.MouseEvent) => {
       if (!currentTrack) return;
       e.preventDefault();
-      if (isDraggingRef) isDraggingRef.current = true;
+      onDragChange?.(true);
       const startTime = getTimeFromClientX(e.clientX);
       setIsDragging(true);
       setDragTime(startTime);
@@ -96,7 +96,7 @@ export function useProgressScrub(options?: UseProgressScrubOptions) {
         const finalTime = getTimeFromClientX(ev.clientX);
         setCurrentTime(finalTime);
         setIsDragging(false);
-        if (isDraggingRef) isDraggingRef.current = false;
+        onDragChange?.(false);
         onDragEnd?.();
         notifySeek(finalTime);
         await seekTo(finalTime);
@@ -105,7 +105,7 @@ export function useProgressScrub(options?: UseProgressScrubOptions) {
       document.addEventListener("mousemove", onMove);
       document.addEventListener("mouseup", onUp);
     },
-    [currentTrack, getTimeFromClientX, seekTo, isDraggingRef, onDragEnd],
+    [currentTrack, getTimeFromClientX, seekTo, onDragChange, onDragEnd],
   );
 
   return {

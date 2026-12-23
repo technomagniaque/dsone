@@ -205,7 +205,12 @@ describe("Because you listened to — context header", () => {
 
   it("opens a source artist even inside an album row", () => {
     renderSection(
-      section({ _itemType: "ARTIST", id: 9, name: "Fujii Kaze", picture: "eeee-ffff" }),
+      section({
+        _itemType: "ARTIST",
+        id: 9,
+        name: "Fujii Kaze",
+        picture: "eeee-ffff",
+      }),
     );
     fireEvent.click(screen.getByText("Fujii Kaze", { selector: "h2" }));
     expect(navigateToArtist).toHaveBeenCalledWith(9, expect.anything());
