@@ -234,7 +234,7 @@ export type SearchTab =
   | "artists";
 
 type ViewTarget =
-  | { type: "home" }
+  | { type: "home"; provider?: Provider }
   | {
       type: "album";
       albumId: number;

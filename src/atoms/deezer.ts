@@ -1,6 +1,5 @@
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import type { Provider } from "../types";
 
 export interface DeezerUser {
   id: number;
@@ -61,8 +60,3 @@ export const deezerBrowserLoginAtom = atom<DeezerBrowserLogin>({
 /** Bumped after a Deezer playlist is created or changed, so lists refetch. */
 export const deezerPlaylistsVersionAtom = atom(0);
 export const deezerQualityAtom = atom<DeezerQuality>("FLAC");
-/** Search source picked by the user; null = automatic (TIDAL when signed in). */
-export const searchProviderAtom = atomWithStorage<Provider | null>(
-  "sone.search-provider.v1",
-  null,
-);

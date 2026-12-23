@@ -7,9 +7,9 @@ import { useFavorites } from "../hooks/useFavorites";
 import { useViewTab } from "../hooks/useViewTab";
 import { searchTidal } from "../api/tidal";
 import { deezerSearch } from "../api/deezer";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtomValue } from "jotai";
 import { isAuthenticatedAtom } from "../atoms/auth";
-import { deezerUserAtom, searchProviderAtom } from "../atoms/deezer";
+import { deezerUserAtom } from "../atoms/deezer";
 import { useDeezerMediaPlay } from "../hooks/useDeezerMediaPlay";
 import {
   PROVIDER_LABELS,
@@ -101,9 +101,8 @@ export default function SearchView({
   } = useNavigation();
   const tidalSignedIn = useAtomValue(isAuthenticatedAtom);
   const deezerSignedIn = !!useAtomValue(deezerUserAtom);
-  const [preferredProvider, setPreferredProvider] = useAtom(searchProviderAtom);
   const provider = resolveSearchProvider(
-    requestedProvider ?? preferredProvider,
+    requestedProvider,
     tidalSignedIn,
     deezerSignedIn,
   );
@@ -113,7 +112,6 @@ export default function SearchView({
   const tabs = TABS_OF[provider];
   const switchProvider = (next: Provider) => {
     if (next === provider) return;
-    setPreferredProvider(next);
     navigateToSearch(query, next);
   };
 

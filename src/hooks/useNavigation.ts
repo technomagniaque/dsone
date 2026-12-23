@@ -1,9 +1,11 @@
 import { useCallback, startTransition } from "react";
-import { useSetAtom } from "jotai";
+import { useSetAtom, useStore } from "jotai";
 import { currentViewAtom } from "../atoms/navigation";
+import { currentServiceAtom } from "../atoms/service";
 import { drawerOpenAtom, maximizedPlayerAtom } from "../atoms/ui";
 import { isTidal } from "../lib/provider";
 import { pushView } from "../lib/scrollMemory";
+import { homeView } from "../lib/serviceViews";
 import type { AppView, ProfilePlaylist, Provider } from "../types";
 
 // TIDAL views do not carry the field, so they keep their exact shape (history
@@ -12,6 +14,7 @@ const providerField = (provider?: Provider) =>
   isTidal({ provider }) ? {} : { provider };
 
 export function useNavigation() {
+  const store = useStore();
   const setCurrentView = useSetAtom(currentViewAtom);
   const setDrawerOpen = useSetAtom(drawerOpenAtom);
   const setMaximized = useSetAtom(maximizedPlayerAtom);
@@ -79,8 +82,8 @@ export function useNavigation() {
   }, [navigate]);
 
   const navigateHome = useCallback(() => {
-    navigate({ type: "home" });
-  }, [navigate]);
+    navigate(homeView(store.get(currentServiceAtom)));
+  }, [navigate, store]);
 
   const navigateToSearch = useCallback(
     (query: string, provider?: Provider) => {

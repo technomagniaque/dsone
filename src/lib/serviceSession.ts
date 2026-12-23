@@ -14,33 +14,14 @@ import {
   streamInfoAtom,
   userPausedAtom,
 } from "../atoms/playback";
+import { lastViewsAtom } from "../atoms/service";
 import { parkedTrackAtom } from "../atoms/spotify";
-import type { AppView, PlaybackSource, Provider } from "../types";
+import type { PlaybackSource, Provider } from "../types";
 import { providerOf } from "./provider";
 import { saveSearchHistory } from "./searchHistory";
+import { viewService } from "./serviceViews";
 
 type Store = ReturnType<typeof createStore>;
-
-/** Service a page belongs to; null for the home page, which every service has. */
-export function viewService(view: AppView): Provider | null {
-  switch (view.type) {
-    case "home":
-      return null;
-    case "album":
-    case "playlist":
-    case "artist":
-    case "search":
-      return providerOf(view);
-    case "deezerHome":
-    case "deezerFavorites":
-    case "deezerFlow":
-      return "deezer";
-    case "spotify":
-      return "spotify";
-    default:
-      return "tidal";
-  }
-}
 
 const sourceIsOf = (source: PlaybackSource | null, service: Provider) =>
   !!source?.tracks.length &&
@@ -107,6 +88,7 @@ export async function forgetServicePlayback(
 /** What the interface remembers of a service, once it is signed out. */
 export function forgetServiceTraces(store: Store, service: Provider): void {
   saveSearchHistory(service, []);
+  store.set(lastViewsAtom, (views) => ({ ...views, [service]: undefined }));
   if (viewService(store.get(currentViewAtom)) === service)
     store.set(currentViewAtom, { type: "home" });
 }

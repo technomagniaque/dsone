@@ -157,6 +157,7 @@ import {
   replaceView,
   scrollKey,
 } from "../lib/scrollMemory";
+import { useServiceMemory, useServiceSwitch } from "../hooks/useServiceSwitch";
 import {
   initPositionInterpolator,
   destroyPositionInterpolator,
@@ -257,6 +258,8 @@ export function AppInitializer() {
   useMcpBridge();
   useSpotifySync(setVolume);
   useOverlayBridge();
+  useServiceMemory();
+  const showService = useServiceSwitch();
   const setDrawerOpen = useSetAtom(drawerOpenAtom);
   const setMaximized = useSetAtom(maximizedPlayerAtom);
   const setDecorations = useSetAtom(decorationsAtom);
@@ -1541,6 +1544,9 @@ export function AppInitializer() {
     toggleRepeat: () => {
       store.set(shownRepeatAtom, (store.get(shownRepeatAtom) + 1) % 3);
     },
+    showTidal: () => showService("tidal"),
+    showDeezer: () => showService("deezer"),
+    showSpotify: () => showService("spotify"),
     focusSearch: () => {
       window.dispatchEvent(new CustomEvent("focus-search"));
     },
