@@ -48,13 +48,8 @@ import {
   shownShuffleAtom,
 } from "../atoms/providers";
 import { useSpotifySync } from "../hooks/useSpotifySync";
-import { ownCurrentTrack, spotifyShareUrl } from "../lib/spotifySession";
-import {
-  hasKnownProvider,
-  isDeezer,
-  isTidal,
-  matchProvider,
-} from "../lib/provider";
+import { spotifyShareUrl } from "../lib/spotifySession";
+import { isDeezer, isTidal, matchProvider } from "../lib/provider";
 import { getDeezerShareUrl } from "../lib/deezerSources";
 import {
   favoriteTrackIdsAtom,
@@ -70,7 +65,6 @@ import {
   isPlayingAtom,
   currentTrackAtom,
   queueAtom,
-  historyAtom,
   volumeAtom,
   preMuteVolumeAtom,
   exclusiveModeAtom,
@@ -81,8 +75,6 @@ import {
   volumeNormalizationAtom,
   originalQueueAtom,
   manualQueueAtom,
-  playbackSourceAtom,
-  contextSourceAtom,
   streamInfoAtom,
   signalPathAtom,
   useTrackGainAtom,
@@ -131,32 +123,25 @@ import {
 } from "../api/tidal";
 import { pickProfileAvatarHref } from "./ProfilePage";
 
-import type {
-  AuthTokens,
-  Track,
-  QueuedTrack,
-  PlaybackSnapshot,
-  PlaylistOrFolder,
-  StreamInfo,
-} from "../types";
+import type { AuthTokens, Track, PlaylistOrFolder, StreamInfo } from "../types";
 import { getTidalImageUrl, getTrackDisplayTitle } from "../types";
 import {
   getTrackArtistDisplay,
   getTrackArtistDiscordDisplay,
   formatStreamQuality,
 } from "../utils/itemHelpers";
-import { ensureQid, advanceCounterPast } from "../lib/qid";
 import {
-  filterSnapshotTracks,
-  isContentBlocked,
-  readContentPrefs,
-} from "../lib/contentFilter";
+  restoreQueues,
+  snapshotQueues,
+  watchQueues,
+} from "../lib/queueSnapshot";
 import {
   clearOffset,
   pushView,
   replaceView,
   scrollKey,
 } from "../lib/scrollMemory";
+import { useServiceMemory, useServiceSwitch } from "../hooks/useServiceSwitch";
 import {
   initPositionInterpolator,
   destroyPositionInterpolator,
@@ -165,41 +150,6 @@ import {
 } from "../lib/playbackPosition";
 
 const PLAYBACK_STATE_KEY = "sone.playback-state.v1";
-const MAX_HISTORY_TRACKS = 500;
-
-type RuntimeTrackFields = {
-  _playingFrom?: unknown;
-  _contextFrom?: unknown;
-};
-
-/** Drops what cannot be played back, including tracks of a service only a newer
- *  version knows: they must never be taken for TIDAL ones. */
-function isValidTrack(t: unknown): t is Track {
-  return (
-    !!t && typeof (t as Track).id === "number" && hasKnownProvider(t as Track)
-  );
-}
-
-function stripRuntimeTrackFields(track: Track): Track {
-  const runtimeTrack = track as Track & RuntimeTrackFields;
-  delete runtimeTrack._playingFrom;
-  delete runtimeTrack._contextFrom;
-  return track;
-}
-
-function sanitizeTrackForPersistence(track: Track): Track {
-  const sanitized = { ...track } as Track & RuntimeTrackFields;
-  delete sanitized._playingFrom;
-  delete sanitized._contextFrom;
-  return sanitized;
-}
-
-function sanitizeTracksForPersistence(
-  tracks: Track[] | null | undefined,
-): Track[] {
-  if (!Array.isArray(tracks) || tracks.length === 0) return [];
-  return tracks.map(sanitizeTrackForPersistence);
-}
 
 export function AppInitializer() {
   // Deezer sign-in results (app window, or deezer://autolog/<ARL> from the
@@ -225,15 +175,6 @@ export function AppInitializer() {
   const setFollowedArtistIds = useSetAtom(followedArtistIdsAtom);
   const setFavoriteMixIds = useSetAtom(favoriteMixIdsAtom);
 
-  // ---- Playback atom setters (for restore from localStorage) ----
-  const setCurrentTrack = useSetAtom(currentTrackAtom);
-  const setQueue = useSetAtom(queueAtom);
-  const setHistory = useSetAtom(historyAtom);
-  const setOriginalQueue = useSetAtom(originalQueueAtom);
-  const setManualQueue = useSetAtom(manualQueueAtom);
-  const setPlaybackSource = useSetAtom(playbackSourceAtom);
-  const setContextSource = useSetAtom(contextSourceAtom);
-
   // ---- Stable playback actions (no subscriptions) ----
   const {
     playTrack,
@@ -257,6 +198,8 @@ export function AppInitializer() {
   useMcpBridge();
   useSpotifySync(setVolume);
   useOverlayBridge();
+  useServiceMemory();
+  const showService = useServiceSwitch();
   const setDrawerOpen = useSetAtom(drawerOpenAtom);
   const setMaximized = useSetAtom(maximizedPlayerAtom);
   const setDecorations = useSetAtom(decorationsAtom);
@@ -659,129 +602,15 @@ export function AppInitializer() {
   // ================================================================
   useEffect(() => {
     let cancelled = false;
-    let unsub1: (() => void) | null = null;
-    let unsub2: (() => void) | null = null;
-    let unsub3: (() => void) | null = null;
-    let unsub4: (() => void) | null = null;
-    let unsub5: (() => void) | null = null;
-    let unsub6: (() => void) | null = null;
-    let unsub7: (() => void) | null = null;
+    let unwatch: (() => void) | null = null;
     let backendTimer: ReturnType<typeof setTimeout> | null = null;
     let latestJson: string | null = null;
-
-    const restoreSnapshot = (raw: string) => {
-      const parsed = JSON.parse(raw) as Partial<PlaybackSnapshot>;
-      const prefs = readContentPrefs(store);
-
-      const parsedCurrent = isValidTrack(parsed.currentTrack)
-        ? stripRuntimeTrackFields(parsed.currentTrack)
-        : null;
-      const restoredCurrentTrack =
-        parsedCurrent && !isContentBlocked(parsedCurrent, prefs)
-          ? parsedCurrent
-          : null;
-
-      const restoredQueue = filterSnapshotTracks(
-        Array.isArray(parsed.queue)
-          ? parsed.queue.filter(isValidTrack).map(stripRuntimeTrackFields)
-          : [],
-        prefs,
-      );
-
-      const restoredHistory = filterSnapshotTracks(
-        Array.isArray(parsed.history)
-          ? parsed.history.filter(isValidTrack).map(stripRuntimeTrackFields)
-          : [],
-        prefs,
-      );
-      const cappedHistory =
-        restoredHistory.length > MAX_HISTORY_TRACKS
-          ? restoredHistory.slice(restoredHistory.length - MAX_HISTORY_TRACKS)
-          : restoredHistory;
-
-      const restoredOriginalQueue = Array.isArray(parsed.originalQueue)
-        ? filterSnapshotTracks(
-            parsed.originalQueue
-              .filter(isValidTrack)
-              .map((t) =>
-                ensureQid(stripRuntimeTrackFields(t as Track) as QueuedTrack),
-              ),
-            prefs,
-          )
-        : null;
-
-      const restoredManualQueue = filterSnapshotTracks(
-        Array.isArray(parsed.manualQueue)
-          ? parsed.manualQueue
-              .filter(isValidTrack)
-              .map((t) =>
-                ensureQid(stripRuntimeTrackFields(t as Track) as QueuedTrack),
-              )
-          : [],
-        prefs,
-      );
-
-      const restoredPlaybackSource = parsed.playbackSource
-        ? {
-            ...parsed.playbackSource,
-            tracks: filterSnapshotTracks(
-              parsed.playbackSource.tracks
-                .filter(isValidTrack)
-                .map((t) =>
-                  ensureQid(stripRuntimeTrackFields(t as Track) as QueuedTrack),
-                ),
-              prefs,
-            ),
-          }
-        : null;
-
-      const restoredContextSource = parsed.contextSource
-        ? {
-            ...parsed.contextSource,
-            tracks: filterSnapshotTracks(
-              parsed.contextSource.tracks
-                .filter(isValidTrack)
-                .map((t) =>
-                  ensureQid(stripRuntimeTrackFields(t as Track) as QueuedTrack),
-                ),
-              prefs,
-            ),
-          }
-        : null;
-
-      if (restoredCurrentTrack) setCurrentTrack(restoredCurrentTrack);
-      if (Array.isArray(parsed.queue)) setQueue(restoredQueue);
-      if (Array.isArray(parsed.history)) setHistory(cappedHistory);
-      if (Array.isArray(parsed.originalQueue)) {
-        setOriginalQueue(restoredOriginalQueue);
-      } else {
-        setOriginalQueue(null);
-      }
-      if (Array.isArray(parsed.manualQueue))
-        setManualQueue(restoredManualQueue);
-      if (restoredPlaybackSource) setPlaybackSource(restoredPlaybackSource);
-      if (restoredContextSource) setContextSource(restoredContextSource);
-
-      // Advance QID counter past all restored _qid values to prevent collisions
-      const allRestored = [
-        ...restoredQueue,
-        ...cappedHistory,
-        ...restoredManualQueue,
-        ...(restoredOriginalQueue || []),
-        ...(restoredPlaybackSource?.tracks || []),
-        ...(restoredContextSource?.tracks || []),
-        ...(restoredCurrentTrack ? [restoredCurrentTrack] : []),
-      ]
-        .filter(isValidTrack)
-        .map((t) => ensureQid(t as QueuedTrack));
-      advanceCounterPast(allRestored);
-    };
 
     const restore = async () => {
       try {
         const backendRaw = await loadPlaybackQueue();
         if (backendRaw) {
-          restoreSnapshot(backendRaw);
+          restoreQueues(store, backendRaw);
           return;
         }
       } catch {
@@ -790,7 +619,7 @@ export function AppInitializer() {
 
       try {
         const raw = localStorage.getItem(PLAYBACK_STATE_KEY);
-        if (raw) restoreSnapshot(raw);
+        if (raw) restoreQueues(store, raw);
       } catch (err) {
         console.error("Failed to restore playback state:", err);
       }
@@ -805,41 +634,7 @@ export function AppInitializer() {
         if (!dirty) return;
         dirty = false;
 
-        // Never Spotify: this snapshot is the TIDAL and Deezer queue.
-        const currentTrack = ownCurrentTrack(store);
-        const history = store.get(historyAtom);
-        const cappedHistory =
-          history.length > MAX_HISTORY_TRACKS
-            ? history.slice(history.length - MAX_HISTORY_TRACKS)
-            : history;
-        const originalQueue = store.get(originalQueueAtom);
-        const playbackSource = store.get(playbackSourceAtom);
-        const contextSource = store.get(contextSourceAtom);
-
-        const snapshot: PlaybackSnapshot = {
-          currentTrack: currentTrack
-            ? sanitizeTrackForPersistence(currentTrack)
-            : null,
-          queue: sanitizeTracksForPersistence(store.get(queueAtom)),
-          history: sanitizeTracksForPersistence(cappedHistory),
-          manualQueue: sanitizeTracksForPersistence(store.get(manualQueueAtom)),
-          originalQueue: originalQueue
-            ? sanitizeTracksForPersistence(originalQueue)
-            : null,
-          playbackSource: playbackSource
-            ? {
-                ...playbackSource,
-                tracks: sanitizeTracksForPersistence(playbackSource.tracks),
-              }
-            : null,
-          contextSource: contextSource
-            ? {
-                ...contextSource,
-                tracks: sanitizeTracksForPersistence(contextSource.tracks),
-              }
-            : null,
-        };
-        const json = JSON.stringify(snapshot);
+        const json = JSON.stringify(snapshotQueues(store));
         latestJson = json;
 
         // Immediate localStorage write
@@ -868,13 +663,7 @@ export function AppInitializer() {
         }
       };
 
-      unsub1 = store.sub(currentTrackAtom, markDirty);
-      unsub2 = store.sub(queueAtom, markDirty);
-      unsub3 = store.sub(historyAtom, markDirty);
-      unsub4 = store.sub(manualQueueAtom, markDirty);
-      unsub5 = store.sub(originalQueueAtom, markDirty);
-      unsub6 = store.sub(playbackSourceAtom, markDirty);
-      unsub7 = store.sub(contextSourceAtom, markDirty);
+      unwatch = watchQueues(store, markDirty);
     };
 
     restore().finally(() => {
@@ -883,13 +672,7 @@ export function AppInitializer() {
 
     return () => {
       cancelled = true;
-      unsub1?.();
-      unsub2?.();
-      unsub3?.();
-      unsub4?.();
-      unsub5?.();
-      unsub6?.();
-      unsub7?.();
+      unwatch?.();
       if (backendTimer) clearTimeout(backendTimer);
       // Flush pending save on unmount
       if (latestJson) {
@@ -1541,6 +1324,9 @@ export function AppInitializer() {
     toggleRepeat: () => {
       store.set(shownRepeatAtom, (store.get(shownRepeatAtom) + 1) % 3);
     },
+    showTidal: () => showService("tidal"),
+    showDeezer: () => showService("deezer"),
+    showSpotify: () => showService("spotify"),
     focusSearch: () => {
       window.dispatchEvent(new CustomEvent("focus-search"));
     },

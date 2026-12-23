@@ -18,18 +18,14 @@ import { DeezerCollectionTile } from "./DeezerTracksView";
 
 interface DeezerSidebarSectionProps {
   collapsed: boolean;
-  /** Deezer-only session: the section takes the library's place and also
-   *  lists the user's playlists, albums and artists. */
-  fill: boolean;
 }
 
 type DeezerLibraryTab = "playlists" | "albums" | "artists";
 
-/** Sidebar entries for the Deezer account (Home, Flow, Loved Tracks and,
- *  when it is the only service, the library tabs: playlists, albums, artists). */
+/** Sidebar entries for the Deezer account (Home, Flow, Loved Tracks and
+ *  the library tabs: playlists, albums, artists). */
 export default function DeezerSidebarSection({
   collapsed,
-  fill,
 }: DeezerSidebarSectionProps) {
   const currentView = useAtomValue(currentViewAtom);
   const { navigateTo, navigateToPlaylist, navigateToAlbum, navigateToArtist } =
@@ -43,7 +39,6 @@ export default function DeezerSidebarSection({
   const bumpPlaylists = useSetAtom(deezerPlaylistsVersionAtom);
 
   useEffect(() => {
-    if (!fill) return;
     let cancelled = false;
     deezerGetUserPlaylists()
       .then((p) => !cancelled && setPlaylists(p))
@@ -54,10 +49,10 @@ export default function DeezerSidebarSection({
     return () => {
       cancelled = true;
     };
-  }, [fill, playlistsVersion]);
+  }, [playlistsVersion]);
 
   useEffect(() => {
-    if (!fill || activeTab !== "albums" || albums !== null) return;
+    if (activeTab !== "albums" || albums !== null) return;
     let cancelled = false;
     deezerGetUserAlbums()
       .then((a) => !cancelled && setAlbums(a))
@@ -68,10 +63,10 @@ export default function DeezerSidebarSection({
     return () => {
       cancelled = true;
     };
-  }, [fill, activeTab, albums]);
+  }, [activeTab, albums]);
 
   useEffect(() => {
-    if (!fill || activeTab !== "artists" || artists !== null) return;
+    if (activeTab !== "artists" || artists !== null) return;
     let cancelled = false;
     deezerGetUserArtists()
       .then((a) => !cancelled && setArtists(a))
@@ -82,7 +77,7 @@ export default function DeezerSidebarSection({
     return () => {
       cancelled = true;
     };
-  }, [fill, activeTab, artists]);
+  }, [activeTab, artists]);
 
   const rowClass = (active: boolean) =>
     `w-full flex items-center gap-2.5 px-1.5 py-2 rounded-md transition-colors duration-150 ${
@@ -105,7 +100,7 @@ export default function DeezerSidebarSection({
   ];
 
   return (
-    <div className={fill ? "flex-1 flex flex-col min-h-0" : "shrink-0"}>
+    <div className="flex-1 flex flex-col min-h-0">
       {!collapsed && (
         <div className="px-4 pt-3 pb-1 flex items-center justify-between">
           <button
@@ -130,7 +125,7 @@ export default function DeezerSidebarSection({
         </div>
       )}
 
-      {fill && !collapsed && (
+      {!collapsed && (
         <div className="px-2 pb-2 pt-1 flex gap-1.5 overflow-x-auto no-scrollbar">
           {(["playlists", "albums", "artists"] as const).map((tab) => (
             <button
@@ -152,10 +147,8 @@ export default function DeezerSidebarSection({
         </div>
       )}
 
-      <div
-        className={`px-1.5 pb-2 space-y-px ${fill ? "flex-1 overflow-y-auto custom-scrollbar" : ""}`}
-      >
-        {(!fill || activeTab === "playlists") &&
+      <div className="px-1.5 pb-2 space-y-px flex-1 overflow-y-auto custom-scrollbar">
+        {activeTab === "playlists" &&
           entries.map((e) => (
             <button
               key={e.key}
@@ -179,8 +172,7 @@ export default function DeezerSidebarSection({
             </button>
           ))}
 
-        {fill &&
-          activeTab === "playlists" &&
+        {activeTab === "playlists" &&
           (playlists === null ? (
             <SidebarSkeleton count={4} />
           ) : (
@@ -236,8 +228,7 @@ export default function DeezerSidebarSection({
             })
           ))}
 
-        {fill &&
-          activeTab === "albums" &&
+        {activeTab === "albums" &&
           (albums === null ? (
             <SidebarSkeleton count={4} />
           ) : albums.length === 0 ? (
@@ -296,8 +287,7 @@ export default function DeezerSidebarSection({
             })
           ))}
 
-        {fill &&
-          activeTab === "artists" &&
+        {activeTab === "artists" &&
           (artists === null ? (
             <SidebarSkeleton count={4} />
           ) : artists.length === 0 ? (

@@ -8,8 +8,10 @@ import {
 import {
   currentTrackAtom,
   historyAtom,
+  isPlayingAtom,
   queueAtom,
   repeatAtom,
+  serviceQueues,
   shuffleAtom,
 } from "../atoms/playback";
 import { deezerQueueSyncStatusAtom } from "../atoms/deezer";
@@ -42,6 +44,26 @@ describe("useDeezerQueueSync helpers", () => {
     expect(store.get(repeatAtom)).toBe(1);
     expect(store.get(shuffleAtom)).toBe(true);
     expect(store.get(deezerQueueSyncStatusAtom).version).toBe("ver-9");
+  });
+
+  it("leaves the player to another service, whose queue it does not touch", () => {
+    const store = createStore();
+    const tidal: Track = { id: 9, title: "TIDAL", duration: 100 };
+    store.set(currentTrackAtom, tidal);
+    store.set(queueAtom, [tidal]);
+    store.set(isPlayingAtom, true);
+    applyDeezerCloudQueue(store, {
+      tracks: [dzTrack(1), dzTrack(2)],
+      position: 0,
+      repeatMode: 1,
+      shuffled: true,
+      version: "v",
+    });
+    expect(store.get(currentTrackAtom)).toBe(tidal);
+    expect(store.get(queueAtom)).toEqual([tidal]);
+    expect(store.get(shuffleAtom)).toBe(false);
+    expect(store.get(serviceQueues.deezer.current)?.id).toBe(1);
+    expect(store.get(serviceQueues.deezer.queue).map((t) => t.id)).toEqual([2]);
   });
 
   it("collects history + current + queue back into a single Deezer track list", () => {

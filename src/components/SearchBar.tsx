@@ -28,7 +28,8 @@ import { useContentPrefs } from "../hooks/useContentPrefs";
 import { isContentBlocked } from "../lib/contentFilter";
 import { resolveSearchProvider } from "../lib/provider";
 import { loadSearchHistory, saveSearchHistory } from "../lib/searchHistory";
-import { deezerUserAtom, searchProviderAtom } from "../atoms/deezer";
+import { deezerUserAtom } from "../atoms/deezer";
+import { currentServiceAtom } from "../atoms/service";
 
 const MAX_HISTORY = 10;
 
@@ -47,10 +48,11 @@ export default function SearchBar() {
   const tidalSignedIn = useAtomValue(isAuthenticatedAtom);
 
   const service = resolveSearchProvider(
-    useAtomValue(searchProviderAtom),
+    useAtomValue(currentServiceAtom),
     tidalSignedIn,
     !!useAtomValue(deezerUserAtom),
   );
+  const suggests = tidalSignedIn && service === "tidal";
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -92,7 +94,7 @@ export default function SearchBar() {
   const doQuickSearch = useCallback(
     (query: string) => {
       clearTimeout(debounceRef.current);
-      if (!query.trim() || !tidalSignedIn) {
+      if (!query.trim() || !suggests) {
         setTextSuggestions([]);
         setDirectHits([]);
         setSearching(false);
@@ -114,7 +116,7 @@ export default function SearchBar() {
           });
       }, 300); // Increased debounce to 300ms
     },
-    [tidalSignedIn],
+    [suggests],
   );
 
   const addToHistory = useCallback(
@@ -155,7 +157,7 @@ export default function SearchBar() {
     if (e.key === "Enter" && searchQuery.trim()) {
       setSearchOpen(false);
       addToHistory(searchQuery.trim());
-      navigateToSearch(searchQuery.trim());
+      navigateToSearch(searchQuery.trim(), service);
       searchInputRef.current?.blur();
     } else if (e.key === "Escape") {
       // A focused input owns Escape; keep it off the dismissal stack.
@@ -276,7 +278,7 @@ export default function SearchBar() {
                       setSearchQuery(item);
                       setSearchOpen(false);
                       addToHistory(item);
-                      navigateToSearch(item);
+                      navigateToSearch(item, service);
                     }}
                   >
                     {item}
@@ -309,7 +311,7 @@ export default function SearchBar() {
                     setDirectHits([]);
                     setSearchOpen(false);
                     addToHistory(s.query);
-                    navigateToSearch(s.query);
+                    navigateToSearch(s.query, service);
                   }}
                 >
                   {s.source === "history" ? (
@@ -669,7 +671,7 @@ export default function SearchBar() {
                     onClick={() => {
                       setSearchOpen(false);
                       addToHistory(searchQuery.trim());
-                      navigateToSearch(searchQuery.trim());
+                      navigateToSearch(searchQuery.trim(), service);
                     }}
                     className="w-full py-2.5 text-center text-[12px] font-semibold text-th-accent hover:bg-th-hl-faint border-t border-th-border-subtle transition-colors"
                   >

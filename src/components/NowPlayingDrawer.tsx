@@ -20,10 +20,12 @@ import { isNavigableSource } from "../lib/playbackSource";
 import { deezerViewForSource } from "../lib/deezerSources";
 import {
   isSameTrack,
+  PROVIDER_LABELS,
   isSpotify,
   isTidal,
   matchProvider,
 } from "../lib/provider";
+import { waitingQueuesAtom } from "../lib/serviceQueue";
 import { NO_LYRICS } from "../lib/spotifySession";
 import SpotifyQueue from "./spotify/SpotifyQueue";
 import {
@@ -109,6 +111,40 @@ const TABS: { id: TabId; label: string; icon: typeof ListMusic }[] = [
 
 const QUEUE_ROW_HEIGHT = 56; // px — matches py-2 (8+8) + h-10 (40) content
 const SECTION_DIVIDER_HEIGHT = 52; // px — gap above (24) + label (16) + gap below (12), matches gap-6 + mb-3
+
+/** Queues of the other services, kept as they were left. */
+function WaitingQueues() {
+  const waiting = useAtomValue(waitingQueuesAtom);
+  const { resumeQueue } = usePlaybackActions();
+  if (waiting.length === 0) return null;
+  return (
+    <section>
+      <h3 className="text-[13px] font-bold text-th-text-muted uppercase tracking-wider mb-3">
+        Other queues
+      </h3>
+      {waiting.map(({ service, current, count }) => (
+        <button
+          key={service}
+          onClick={() => void resumeQueue(service)}
+          className="w-full px-2 py-2 flex items-center justify-between gap-3 rounded-md text-left hover:bg-th-hl-faint transition-colors"
+        >
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-th-text-primary truncate">
+              {PROVIDER_LABELS[service]}
+              {current ? ` · ${current.title}` : ""}
+            </span>
+            <span className="block text-xs text-th-text-muted">
+              {count === 1 ? "1 track waiting" : `${count} tracks waiting`}
+            </span>
+          </span>
+          <span className="shrink-0 text-[11px] font-semibold text-th-accent">
+            Resume
+          </span>
+        </button>
+      ))}
+    </section>
+  );
+}
 
 const QueueTab = memo(function QueueTab({
   scrollEl,
@@ -611,6 +647,8 @@ const QueueTab = memo(function QueueTab({
           </div>
         </section>
       )}
+
+      <WaitingQueues />
 
       {combinedQueue.length === 0 && !currentTrack && (
         <div className="flex flex-col items-center justify-center py-16 text-th-text-disabled">
@@ -1858,7 +1896,10 @@ export default function NowPlayingDrawer() {
           <div className="flex-1 overflow-hidden relative">
             {activeTab === "queue" &&
               (isSpotify(currentTrack) ? (
-                <SpotifyQueue />
+                <>
+                  <SpotifyQueue />
+                  <WaitingQueues />
+                </>
               ) : (
                 <QueueTabWrapper />
               ))}

@@ -41,6 +41,7 @@ import {
 import { favoriteVideoIdsAtom } from "../atoms/favorites";
 import { spotifyStateAtom } from "../atoms/spotify";
 import { isSpotify } from "../lib/provider";
+import PlayingServiceBadge from "./PlayingServiceBadge";
 import { maximizedPlayerAtom } from "../atoms/ui";
 import { usePlaybackActions } from "../hooks/usePlaybackActions";
 import { useVideoPlayback } from "../hooks/useVideoPlayback";
@@ -161,7 +162,10 @@ const TrackInfoSection = memo(function TrackInfoSection() {
             className="hover:text-th-text-primary hover:underline cursor-pointer transition-colors duration-200"
           />
         </span>
-        <PlayingFromLabel />
+        <div className="flex items-center gap-1.5 min-w-0">
+          <PlayingServiceBadge />
+          <PlayingFromLabel />
+        </div>
       </div>
     </>
   );

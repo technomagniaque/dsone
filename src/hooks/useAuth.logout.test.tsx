@@ -22,9 +22,10 @@ import {
   historyAtom,
   isPlayingAtom,
   manualQueueAtom,
+  playerServiceAtom,
+  serviceQueues,
   originalQueueAtom,
   queueAtom,
-  queueEpochAtom,
 } from "../atoms/playback";
 import { parkedTrackAtom } from "../atoms/spotify";
 import { useDeezer } from "./useDeezer";
@@ -121,9 +122,18 @@ describe("signing out of one service", () => {
     const store = createStore();
     store.set(currentTrackAtom, current);
     store.set(isPlayingAtom, true);
-    for (const a of [queueAtom, manualQueueAtom, historyAtom])
-      store.set(a, [tidal, deezer]);
-    store.set(originalQueueAtom, [tidal, deezer]);
+    store.set(
+      playerServiceAtom,
+      current.provider === "deezer" ? "deezer" : "tidal",
+    );
+    for (const [service, own] of [
+      ["tidal", tidal],
+      ["deezer", deezer],
+    ] as const) {
+      const q = serviceQueues[service];
+      for (const a of [q.queue, q.manualQueue, q.history]) store.set(a, [own]);
+      store.set(q.originalQueue, [own]);
+    }
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <Provider store={store}>{children}</Provider>
     );
@@ -161,6 +171,9 @@ describe("signing out of one service", () => {
       for (const a of [queueAtom, manualQueueAtom, historyAtom])
         expect(ids(store.get(a))).toEqual([left]);
       expect(ids(store.get(originalQueueAtom))).toEqual([left]);
+      const gone = serviceQueues[service];
+      for (const a of [gone.queue, gone.manualQueue, gone.history])
+        expect(store.get(a)).toEqual([]);
       expect(store.get(currentViewAtom).type).toBe("album");
     },
   );
@@ -174,6 +187,9 @@ describe("signing out of one service", () => {
     expect(stopped()).toBe(true);
     expect(store.get(currentTrackAtom)).toBeNull();
     expect(store.get(isPlayingAtom)).toBe(false);
+    // The queue of the other service takes the place, without playing.
+    expect(store.get(playerServiceAtom)).not.toBe(service);
+    expect(store.get(queueAtom)).toHaveLength(1);
   });
 
   it("does not bring a parked track back once Spotify stops", async () => {
@@ -194,9 +210,10 @@ describe("signing out of one service", () => {
       tracks: [{ ...deezer, _qid: "q1" }],
     };
     store.set(contextSourceAtom, source);
-    const epoch = store.get(queueEpochAtom);
+    const { epoch } = serviceQueues.deezer;
+    const before = store.get(epoch);
     await act(() => result.current.tidal.logout());
-    expect(store.get(queueEpochAtom)).toBe(epoch);
+    expect(store.get(epoch)).toBe(before);
     expect(store.get(contextSourceAtom)).toEqual(source);
   });
 

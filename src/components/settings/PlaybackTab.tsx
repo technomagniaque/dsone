@@ -14,6 +14,7 @@ import {
   manualQueueAtom,
 } from "../../atoms/playback";
 import { videoCoversAtom } from "../../atoms/ui";
+import { waitingQueuesAtom } from "../../lib/serviceQueue";
 import { resetPlaybackForContentChange } from "../../lib/playbackReset";
 import Toggle from "../Toggle";
 import SettingRow from "./SettingRow";
@@ -49,7 +50,8 @@ export default function PlaybackTab() {
   const hasPlayback = () =>
     !!store.get(currentTrackAtom) ||
     store.get(queueAtom).length > 0 ||
-    store.get(manualQueueAtom).length > 0;
+    store.get(manualQueueAtom).length > 0 ||
+    store.get(waitingQueuesAtom).length > 0;
 
   const applyOff = (which: ContentKind) => {
     if (which === "explicit") setAllowExplicit(false);
