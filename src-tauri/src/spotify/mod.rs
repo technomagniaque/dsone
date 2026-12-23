@@ -13,6 +13,7 @@
 mod bridge;
 mod protocol;
 mod soloist;
+pub mod webapi;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
