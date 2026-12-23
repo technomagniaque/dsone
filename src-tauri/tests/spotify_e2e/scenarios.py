@@ -125,18 +125,34 @@ def resume_other_queue(bench, card):
     return text
 
 
+def back(bench, seconds):
+    """Spotify is there again, with nobody asking for it."""
+    wait_for("Soloist", lambda: bench.spotify()["playback"]["loggedIn"], seconds)
+    assert bench.spotify()["error"] is None
+
+
 def soloist_dies(bench, card):
-    """Soloist crashes while playing: silence, a clear message, and it restarts."""
+    """Soloist crashes while playing: silence, a clear message, and it comes back
+    by itself, silent. Turned off by the user, it stays off."""
     play_spotify(bench, card, 6)
     pid = int((bench.soloist_dir / "soloist/soloist.pid").read_text())
     os.kill(pid, signal.SIGKILL)
     error = wait_for("the message", lambda: bench.spotify()["error"], 10)
+    assert error == "Soloist stopped", error
     time.sleep(1)
     assert silent(card) and not bench.spotify()["active"]
+    back(bench, 20)
+    assert silent(card) and not bench.spotify()["active"]
     play_tidal(bench, card, 200)
-    bench.call("spotify_set_enabled", enabled=True)
-    wait_for("Soloist", lambda: bench.spotify()["playback"]["loggedIn"], 20)
     play_spotify(bench, card, 7)
+
+    os.kill(int((bench.soloist_dir / "soloist/soloist.pid").read_text()), signal.SIGKILL)
+    wait_for("the message", lambda: bench.spotify()["error"], 10)
+    bench.call("spotify_set_enabled", enabled=False)
+    time.sleep(8)
+    assert bench.spotify()["phase"] == "stopped"
+    bench.call("spotify_set_enabled", enabled=True)
+    back(bench, 20)
     return error
 
 
@@ -149,11 +165,10 @@ def pipewire_restarts(bench, card):
     error = wait_for("the message", lambda: bench.spotify()["error"], 10)
     time.sleep(1)
     assert silent(card) and not bench.spotify()["active"]
+    time.sleep(6)  # Long enough for a first try to fail.
     bench.start_pipewire()
-    time.sleep(2)
     play_tidal(bench, card, 201)
-    bench.call("spotify_set_enabled", enabled=True)
-    wait_for("Soloist", lambda: bench.spotify()["playback"]["loggedIn"], 20)
+    back(bench, 40)
     play_spotify(bench, card, 9)
     return error
 

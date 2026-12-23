@@ -43,3 +43,6 @@ container with `--network none --shm-size 1g` and
 - A card without hardware pause plays out its ALSA buffer when paused.
 - On the normal output, the old and the new track overlap for about 46 ms at a
   skip, and one PipeWire cycle (23 ms) is skipped after a pause.
+- After a crash of Soloist or PipeWire, Spotify comes back by itself but stays
+  silent: another device may have taken over meanwhile. dsone tries seven times
+  over about two minutes, then leaves the Start button.
