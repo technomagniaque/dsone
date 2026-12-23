@@ -201,6 +201,12 @@ const MaxProgressScrubber = memo(function MaxProgressScrubber({
   isDraggingRef: React.MutableRefObject<boolean>;
   resetHideTimer: () => void;
 }) {
+  const onDragChange = useCallback(
+    (dragging: boolean) => {
+      isDraggingRef.current = dragging;
+    },
+    [isDraggingRef],
+  );
   const {
     progressRef,
     currentTrack,
@@ -211,7 +217,7 @@ const MaxProgressScrubber = memo(function MaxProgressScrubber({
     isHoveringProgress,
     setIsHoveringProgress,
     handleProgressMouseDown,
-  } = useProgressScrub({ isDraggingRef, onDragEnd: resetHideTimer });
+  } = useProgressScrub({ onDragChange, onDragEnd: resetHideTimer });
 
   return (
     <div className="w-full flex items-center gap-2 text-th-text-muted">
