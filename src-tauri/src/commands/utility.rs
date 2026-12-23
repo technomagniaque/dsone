@@ -69,9 +69,12 @@ pub async fn get_image_bytes(
             let res = http_client.get(&url).send().await?;
             let bytes = res.bytes().await?.to_vec();
 
+            let tags: Vec<&str> = std::iter::once("image")
+                .chain(crate::cache::image_service_tag(&url))
+                .collect();
             state
                 .disk_cache
-                .put(&url, &bytes, CacheTier::Image, &["image"])
+                .put(&url, &bytes, CacheTier::Image, &tags)
                 .await
                 .ok();
             log::debug!(

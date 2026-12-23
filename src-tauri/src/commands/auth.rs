@@ -2,7 +2,6 @@ use base64::Engine;
 use rand::RngExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::fs;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -414,28 +413,9 @@ pub async fn complete_pkce_auth(
 pub async fn logout(state: State<'_, AppState>) -> Result<(), SoneError> {
     log::debug!("[logout]");
 
-    // Purge scrobbling: in-memory providers + now-playing + retry queue.
-    // Done before stopping playback so the interrupted track is not scrobbled.
-    state.scrobble_manager.disconnect_all().await;
+    // Whether TIDAL is what plays is the player's to know: it stops the track
+    // before calling this. Nothing here touches the playback of another service.
     state.tidal_reporter.clear().await;
-
-    // Stop playback: tear down the pipeline + clear MPRIS/Discord now-playing.
-    crate::commands::playback::stop_playback(state.inner())
-        .await
-        .ok();
-
-    // Disconnect Discord RPC (close the IPC socket).
-    state
-        .discord
-        .send(crate::discord::DiscordCommand::Disconnect);
-
-    // Stop the MCP server (cancel its task, drop the listener).
-    if let Some(handle) = state.mcp_handle.lock().await.take() {
-        handle.shutdown().await;
-    }
-
-    // Release the idle inhibitor if a track had held it.
-    state.idle_inhibitor.lock().await.uninhibit().await;
 
     // Clear the Tidal session: tokens + cached country. Preserve login
     // credentials (client_id/secret) for the next login.
@@ -445,27 +425,47 @@ pub async fn logout(state: State<'_, AppState>) -> Result<(), SoneError> {
         client.country_code = "US".to_string();
     }
 
-    // Clear auth tokens + purge scrobble creds from settings; keep the rest
-    // (audio prefs, Discord/MCP settings, mcp_token).
-    if let Some(mut settings) = state.load_settings() {
-        settings.auth_tokens = None;
-        settings.last_track_id = None;
-        settings.scrobble = Default::default();
-        state.save_settings(&settings).ok();
-    } else {
-        fs::remove_file(&state.settings_path).ok();
+    // Settings that cannot be read hold no session TIDAL could reopen, and
+    // they are not ours to delete.
+    let saved = match state.load_settings() {
+        Some(settings) => state.save_settings(&without_tidal_session(settings)),
+        None => Ok(()),
+    };
+
+    state.disk_cache.clear_service("tidal").await;
+    pause_shared_services_if_unused(state.inner()).await;
+    saved
+}
+
+/// The settings once TIDAL is signed out. Everything else is shared or belongs
+/// to another service: volume, scrobbling accounts, Discord, MCP, audio.
+fn without_tidal_session(settings: Settings) -> Settings {
+    Settings {
+        auth_tokens: None,
+        last_track_id: None,
+        ..settings
     }
+}
 
-    // Clear all cached data.
-    state.disk_cache.clear().await;
-
-    Ok(())
+/// Discord and MCP serve every music service: they stop only once none is left
+/// to play from, and start again with the next sign-in. What they are set to,
+/// and the scrobbling accounts, stay saved.
+pub(crate) async fn pause_shared_services_if_unused(state: &AppState) {
+    let tidal = state.tidal_client.lock().await.tokens.is_some();
+    if tidal || state.deezer.has_account() || state.spotify.is_enabled() {
+        return;
+    }
+    state
+        .discord
+        .send(crate::discord::DiscordCommand::Disconnect);
+    if let Some(handle) = state.mcp_handle.lock().await.take() {
+        handle.shutdown().await;
+    }
 }
 
 /// Re-arm session-bound background services after a successful login. Mirrors
 /// what app startup does: reconnect Discord (if enabled) and (re)start the MCP
-/// server (if enabled). Intentionally does NOT re-register scrobblers (logout
-/// purges them) and does NOT lock `tidal_client` (callers hold that lock).
+/// server (if enabled). Scrobblers never stopped. Does NOT lock `tidal_client` (callers hold that lock).
 pub(crate) async fn restore_session_services(app: &AppHandle) {
     let state = app.state::<AppState>();
     let discord_rpc = state.load_settings().map(|s| s.discord_rpc).unwrap_or(false);
@@ -713,4 +713,40 @@ pub async fn get_user_profile(
     log::debug!("[get_user_profile]");
     let mut client = state.tidal_client.lock().await;
     client.get_user_profile(user_id).await
+}
+
+#[cfg(test)]
+mod logout_tests {
+    use super::*;
+
+    #[test]
+    fn signing_out_of_tidal_keeps_what_is_shared_or_deezers() {
+        let before = Settings {
+            auth_tokens: serde_json::from_value(serde_json::json!({
+                "access_token": "a", "refresh_token": "r",
+                "expires_in": 1, "token_type": "Bearer"
+            }))
+            .ok(),
+            last_track_id: Some(7),
+            volume: 0.3,
+            scrobble: crate::ScrobbleSettings {
+                listenbrainz: Some(crate::ListenBrainzCredentials {
+                    token: "t".into(),
+                    username: "u".into(),
+                }),
+                ..Default::default()
+            },
+            discord_rpc: true,
+            mcp_enabled: true,
+            deezer_quality: "MP3_320".into(),
+            ..Default::default()
+        };
+        assert!(before.auth_tokens.is_some());
+
+        let mut expected = serde_json::to_value(&before).unwrap();
+        expected["auth_tokens"] = serde_json::Value::Null;
+        expected["last_track_id"] = serde_json::Value::Null;
+        let after = serde_json::to_value(without_tidal_session(before)).unwrap();
+        assert_eq!(after, expected);
+    }
 }

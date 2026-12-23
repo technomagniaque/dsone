@@ -306,6 +306,10 @@ impl SpotifyEngine {
         Ok(())
     }
 
+    pub fn is_enabled(&self) -> bool {
+        lock(&self.inner).config.enabled
+    }
+
     pub async fn set_enabled(&self, enabled: bool) -> Result<(), String> {
         lock(&self.inner).config.enabled = enabled;
         self.save_config()?;

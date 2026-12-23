@@ -15,9 +15,21 @@ vi.mock("../api/tidal", () => ({
 import { useAuth } from "./useAuth";
 import { usePlaySource } from "./usePlaySource";
 import { ToastProvider } from "../contexts/ToastContext";
-import { queueAtom } from "../atoms/playback";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  contextSourceAtom,
+  currentTrackAtom,
+  historyAtom,
+  isPlayingAtom,
+  manualQueueAtom,
+  originalQueueAtom,
+  queueAtom,
+  queueEpochAtom,
+} from "../atoms/playback";
+import { parkedTrackAtom } from "../atoms/spotify";
+import { useDeezer } from "./useDeezer";
 import type { TrackPage } from "../lib/trackSources";
-import type { Track } from "../types";
+import type { Provider as Service, Track } from "../types";
 import { userNameAtom, currentUserAvatarAtom } from "../atoms/auth";
 import { favoriteAlbumIdsAtom, favoriteMixIdsAtom } from "../atoms/favorites";
 import { currentViewAtom } from "../atoms/navigation";
@@ -36,7 +48,10 @@ describe("useAuth logout", () => {
     store.set(favoriteMixIdsAtom, new Set(["m1"]));
     store.set(currentViewAtom, { type: "playlist", id: "p1" } as never);
     store.set(allFoldersFetchedAtom, true);
-    localStorage.setItem("sone.search-history", JSON.stringify(["queen"]));
+    localStorage.setItem(
+      "sone.svc.tidal.search-history",
+      JSON.stringify(["queen"]),
+    );
 
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <Provider store={store}>{children}</Provider>
@@ -53,7 +68,7 @@ describe("useAuth logout", () => {
     expect(store.get(favoriteMixIdsAtom).size).toBe(0);
     expect(store.get(currentViewAtom)).toEqual({ type: "home" });
     expect(store.get(allFoldersFetchedAtom)).toBe(false);
-    expect(localStorage.getItem("sone.search-history")).toBeNull();
+    expect(localStorage.getItem("sone.svc.tidal.search-history")).toBe("[]");
   });
 
   it("stops a paged source from appending after logout", async () => {
@@ -91,5 +106,110 @@ describe("useAuth logout", () => {
       await page;
     });
     expect(store.get(queueAtom)).toHaveLength(0);
+  });
+});
+
+describe("signing out of one service", () => {
+  const mk = (id: number, provider?: Service) =>
+    ({ id, title: `T${id}`, duration: 100, provider }) as unknown as Track;
+  const tidal = mk(1);
+  const deezer = mk(1, "deezer");
+  const spotify = mk(1, "spotify");
+  const ids = (tracks: Track[] | null) => (tracks ?? []).map((t) => t.provider);
+
+  function setup(current: Track) {
+    const store = createStore();
+    store.set(currentTrackAtom, current);
+    store.set(isPlayingAtom, true);
+    for (const a of [queueAtom, manualQueueAtom, historyAtom])
+      store.set(a, [tidal, deezer]);
+    store.set(originalQueueAtom, [tidal, deezer]);
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <Provider store={store}>{children}</Provider>
+    );
+    const { result } = renderHook(
+      () => ({ tidal: useAuth(), deezer: useDeezer() }),
+      { wrapper },
+    );
+    return { store, result };
+  }
+  const stopped = () =>
+    vi.mocked(invoke).mock.calls.some(([command]) => command === "stop_track");
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.mocked(invoke).mockClear();
+  });
+
+  it.each([
+    ["tidal", deezer, "deezer"],
+    ["deezer", tidal, undefined],
+  ] as const)(
+    "%s: another service keeps playing, with its tracks",
+    async (service, playing, left) => {
+      const { store, result } = setup(playing);
+      store.set(currentViewAtom, {
+        type: "album",
+        albumId: 4,
+        provider: playing.provider,
+      });
+      await act(() => result.current[service].logout());
+
+      expect(stopped()).toBe(false);
+      expect(store.get(currentTrackAtom)).toBe(playing);
+      expect(store.get(isPlayingAtom)).toBe(true);
+      for (const a of [queueAtom, manualQueueAtom, historyAtom])
+        expect(ids(store.get(a))).toEqual([left]);
+      expect(ids(store.get(originalQueueAtom))).toEqual([left]);
+      expect(store.get(currentViewAtom).type).toBe("album");
+    },
+  );
+
+  it.each([
+    ["tidal", tidal],
+    ["deezer", deezer],
+  ] as const)("%s: stops when it is what plays", async (service, playing) => {
+    const { store, result } = setup(playing);
+    await act(() => result.current[service].logout());
+    expect(stopped()).toBe(true);
+    expect(store.get(currentTrackAtom)).toBeNull();
+    expect(store.get(isPlayingAtom)).toBe(false);
+  });
+
+  it("does not bring a parked track back once Spotify stops", async () => {
+    const { store, result } = setup(spotify);
+    store.set(parkedTrackAtom, tidal);
+    await act(() => result.current.tidal.logout());
+    expect(stopped()).toBe(false);
+    expect(store.get(currentTrackAtom)).toBe(spotify);
+    expect(store.get(parkedTrackAtom)).toBeNull();
+  });
+
+  it("leaves the paging of another service's source running", async () => {
+    const { store, result } = setup(deezer);
+    const source = {
+      type: "playlist",
+      id: 9,
+      name: "D",
+      tracks: [{ ...deezer, _qid: "q1" }],
+    };
+    store.set(contextSourceAtom, source);
+    const epoch = store.get(queueEpochAtom);
+    await act(() => result.current.tidal.logout());
+    expect(store.get(queueEpochAtom)).toBe(epoch);
+    expect(store.get(contextSourceAtom)).toEqual(source);
+  });
+
+  it("keeps the volume, and the searches made on other services", async () => {
+    localStorage.setItem("sone.volume.v1", "0.4");
+    localStorage.setItem("sone.search-history", '["before the split"]');
+    localStorage.setItem("sone.svc.deezer.search-history", '["air"]');
+    const { result } = setup(deezer);
+    await act(() => result.current.tidal.logout());
+    expect(localStorage.getItem("sone.volume.v1")).toBe("0.4");
+    expect(localStorage.getItem("sone.svc.deezer.search-history")).toBe(
+      '["air"]',
+    );
+    expect(localStorage.getItem("sone.search-history")).not.toBeNull();
   });
 });
