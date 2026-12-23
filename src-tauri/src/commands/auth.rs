@@ -452,7 +452,7 @@ fn without_tidal_session(settings: Settings) -> Settings {
 /// and the scrobbling accounts, stay saved.
 pub(crate) async fn pause_shared_services_if_unused(state: &AppState) {
     let tidal = state.tidal_client.lock().await.tokens.is_some();
-    if tidal || state.deezer.has_account() || state.spotify.is_enabled() {
+    if tidal || state.deezer.has_account() || state.spotify.is_ready_to_play() {
         return;
     }
     state

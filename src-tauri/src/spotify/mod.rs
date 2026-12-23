@@ -308,8 +308,11 @@ impl SpotifyEngine {
         Ok(())
     }
 
-    pub fn is_enabled(&self) -> bool {
-        lock(&self.inner).config.enabled
+    /// Turned on, installed and with its key: it can play, or will once
+    /// started. `enabled` alone is true before Spotify was ever set up.
+    pub fn is_ready_to_play(&self) -> bool {
+        let i = lock(&self.inner);
+        i.config.enabled && self.idle_phase(&i.config) == Phase::Stopped
     }
 
     pub async fn set_enabled(&self, enabled: bool) -> Result<(), String> {
@@ -784,6 +787,25 @@ mod tests {
             self.log(format!("volume {percent}"));
         }
         fn publish(&self, _: &SpotifyState) {}
+    }
+
+    #[test]
+    fn only_a_complete_setup_is_ready_to_play() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path());
+        assert!(lock(&engine.inner).config.enabled);
+        assert!(!engine.is_ready_to_play());
+
+        let binary = engine.paths.binary();
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, b"").unwrap();
+        assert!(!engine.is_ready_to_play());
+
+        lock(&engine.inner).config.key_saved = true;
+        assert!(engine.is_ready_to_play());
+
+        lock(&engine.inner).config.enabled = false;
+        assert!(!engine.is_ready_to_play());
     }
 
     struct Rig {
