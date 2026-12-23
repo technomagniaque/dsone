@@ -16,6 +16,7 @@ import {
   type LibraryTab,
 } from "../../../atoms/spotifyCatalog";
 import { useToast } from "../../../contexts/ToastContext";
+import { saveSearchHistory } from "../../../lib/searchHistory";
 import { safeErrorMessage } from "../../../lib/errorUtils";
 import ConnectLibrary from "./ConnectLibrary";
 import { EntryList, Failure, Loading } from "./parts";
@@ -100,6 +101,8 @@ export default function SpotifyCatalog() {
   const [tab, setTab] = useAtom(catalogTabAtom);
   const [query, setQuery] = useAtom(catalogQueryAtom);
   const [text, setText] = useState(query);
+  // A search may also come from the bar at the top of the window.
+  useEffect(() => setText(query), [query]);
 
   if (!connection) return null;
   if (!connection.connected || connection.consentNeeded) {
@@ -109,6 +112,8 @@ export default function SpotifyCatalog() {
   const disconnect = () =>
     catalogDisconnect().then(
       (c) => {
+        // Like signing out of TIDAL or Deezer.
+        saveSearchHistory("spotify", []);
         setSaved({});
         setQuery("");
         setConnection(c);
