@@ -100,6 +100,8 @@ export default function SpotifyCatalog() {
   const [tab, setTab] = useAtom(catalogTabAtom);
   const [query, setQuery] = useAtom(catalogQueryAtom);
   const [text, setText] = useState(query);
+  // A search may also come from the bar at the top of the window.
+  useEffect(() => setText(query), [query]);
 
   if (!connection) return null;
   if (!connection.connected || connection.consentNeeded) {
