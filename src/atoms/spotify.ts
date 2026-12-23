@@ -6,6 +6,7 @@ export const EMPTY_SPOTIFY_STATE: SpotifyState = {
   supported: false,
   phase: "missing",
   version: null,
+  daysLeft: null,
   deviceName: "",
   enabled: false,
   error: null,

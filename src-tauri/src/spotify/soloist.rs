@@ -250,9 +250,69 @@ async fn stop_leftover(paths: &Paths) {
     }
 }
 
-/// Starts Soloist and waits for its local WebSocket. Returns the process and
-/// the port.
-pub async fn spawn(paths: &Paths, device_name: &str, node: &str) -> Result<(Child, u16), Failure> {
+/// What is kept of Soloist's log.
+#[derive(Default)]
+struct Kept {
+    last: String,
+    days_left: Option<u32>,
+}
+
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Kept>>);
+
+impl Log {
+    fn read(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    async fn follow(self, stream: impl tokio::io::AsyncRead + Unpin) {
+        let mut lines = BufReader::new(stream).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            log::debug!("[soloist] {line}");
+            let text = message_of(&line);
+            if text.is_empty() {
+                continue;
+            }
+            let mut kept = self.read();
+            if let Some(days) = days_left(text) {
+                kept.days_left = Some(days);
+            }
+            kept.last = text.to_string();
+        }
+    }
+}
+
+/// A log line without its `2026-12-23 19:22:47.453: ` stamp.
+fn message_of(line: &str) -> &str {
+    let line = line.trim();
+    match line.split_once(": ") {
+        Some((stamp, text))
+            if stamp.len() >= 19 && stamp.starts_with(|c: char| c.is_ascii_digit()) =>
+        {
+            text.trim()
+        }
+        _ => line,
+    }
+}
+
+/// `client expires in 89 days`
+fn days_left(text: &str) -> Option<u32> {
+    text.strip_prefix("client expires in ")?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+pub struct Started {
+    pub child: Child,
+    pub port: u16,
+    /// Days before Spotify retires this build, when Soloist says so.
+    pub days_left: Option<u32>,
+}
+
+/// Starts Soloist and waits for its local WebSocket.
+pub async fn spawn(paths: &Paths, device_name: &str, node: &str) -> Result<Started, Failure> {
     paths.prepare().map_err(|e| Failure::Start(e.to_string()))?;
     #[cfg(target_os = "linux")]
     stop_leftover(paths).await;
@@ -263,23 +323,18 @@ pub async fn spawn(paths: &Paths, device_name: &str, node: &str) -> Result<(Chil
     let mut child = Command::new(paths.binary())
         .args(arguments(paths, device_name, node))
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        // It logs to standard output; both are read, and never left to fill.
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| Failure::Start(e.to_string()))?;
-    let last = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-    if let Some(stderr) = child.stderr.take() {
-        let last = std::sync::Arc::clone(&last);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                log::debug!("[soloist] {line}");
-                if !line.trim().is_empty() {
-                    *last.lock().unwrap_or_else(|p| p.into_inner()) = line;
-                }
-            }
-        });
+    let log = Log::default();
+    if let Some(out) = child.stdout.take() {
+        tokio::spawn(log.clone().follow(out));
+    }
+    if let Some(err) = child.stderr.take() {
+        tokio::spawn(log.clone().follow(err));
     }
     for _ in 0..100 {
         if let Ok(Some(status)) = child.try_wait() {
@@ -287,15 +342,18 @@ pub async fn spawn(paths: &Paths, device_name: &str, node: &str) -> Result<(Chil
                 return Err(Failure::Expired);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
-            let line = last.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            return Err(Failure::Start(line));
+            return Err(Failure::Start(log.read().last.clone()));
         }
         if let Some(port) = std::fs::read_to_string(&port_file)
             .ok()
             .and_then(|p| p.trim().parse::<u16>().ok())
             .filter(|p| *p != 0)
         {
-            return Ok((child, port));
+            return Ok(Started {
+                child,
+                port,
+                days_left: log.read().days_left,
+            });
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -395,27 +453,53 @@ mod tests {
     #[tokio::test]
     async fn an_expired_build_is_told_apart_from_a_crash() {
         let (_d, paths) = fake("exit 10");
-        assert_eq!(spawn(&paths, "n", "x").await.unwrap_err(), Failure::Expired);
+        assert_eq!(
+            spawn(&paths, "n", "x").await.err().unwrap(),
+            Failure::Expired
+        );
         let (_d, paths) = fake("echo 'bad key' >&2; exit 1");
         assert_eq!(
-            spawn(&paths, "n", "x").await.unwrap_err(),
+            spawn(&paths, "n", "x").await.err().unwrap(),
             Failure::Start("bad key".into())
         );
+    }
+
+    #[tokio::test]
+    async fn the_reason_and_the_expiry_come_from_standard_output() {
+        // As the real program writes them.
+        let (_d, paths) = fake(
+            "echo '2026-12-23 19:22:47.453: client expires in 89 days'\n\
+             echo '2026-12-23 19:22:47.500: another process uses the data directory'; exit 1",
+        );
+        assert_eq!(
+            spawn(&paths, "n", "x").await.err().unwrap(),
+            Failure::Start("another process uses the data directory".into())
+        );
+        let (_d, paths) = fake(
+            "echo '2026-12-23 19:22:47.453: client expires in 89 days'; sleep 0.2\n\
+             echo 4242 > \"$4/ws.port\"; exec sleep 30",
+        );
+        let s = spawn(&paths, "n", "x").await.unwrap();
+        assert_eq!(s.days_left, Some(89));
+        stop(s.child).await;
     }
 
     #[tokio::test]
     async fn a_stale_port_is_never_used() {
         let (_d, paths) = fake(r#"sleep 0.3; echo 4242 > "$4/ws.port"; exec sleep 30"#);
         std::fs::write(paths.data().join("ws.port"), "1111").unwrap();
-        let (child, port) = spawn(&paths, "n", "x").await.unwrap();
-        assert_eq!(port, 4242);
-        stop(child).await;
+        let s = spawn(&paths, "n", "x").await.unwrap();
+        assert_eq!((s.port, s.days_left), (4242, None));
+        stop(s.child).await;
     }
 
     #[tokio::test]
     async fn version_needs_a_program_that_runs() {
         let (_d, paths) = fake("echo soloist 2.1.1");
-        assert_eq!(version(&paths.binary()).await.as_deref(), Some("soloist 2.1.1"));
+        assert_eq!(
+            version(&paths.binary()).await.as_deref(),
+            Some("soloist 2.1.1")
+        );
         let (_d, paths) = fake("exit 1");
         assert_eq!(version(&paths.binary()).await, None);
         assert_eq!(version(Path::new("/nonexistent")).await, None);
