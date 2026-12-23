@@ -13,6 +13,7 @@ import {
   Headphones,
   Disc3,
   Waves,
+  AudioLines,
   type LucideIcon,
 } from "lucide-react";
 import { useEscapeDismiss } from "../../hooks/useEscapeDismiss";
@@ -29,12 +30,14 @@ import McpTab from "./McpTab";
 import OverlayTab from "./OverlayTab";
 import DeezerTab from "./DeezerTab";
 import TidalTab from "./TidalTab";
+import SpotifySetup from "../spotify/SpotifySetup";
 
 export type TabId =
   | "playback"
   | "audio-output"
   | "deezer"
   | "tidal"
+  | "spotify"
   | "themes"
   | "scrobble"
   | "discord"
@@ -55,6 +58,7 @@ const GROUPS: {
       { id: "audio-output", label: "Audio output", icon: Headphones },
       { id: "deezer", label: "Deezer", icon: Disc3 },
       { id: "tidal", label: "TIDAL", icon: Waves },
+      { id: "spotify", label: "Spotify", icon: AudioLines },
       { id: "themes", label: "Themes", icon: Palette },
     ],
   },
@@ -185,6 +189,7 @@ export default function SettingsSheet({
               {active === "audio-output" && <AudioOutputTab />}
               {active === "deezer" && <DeezerTab />}
               {active === "tidal" && <TidalTab onClose={onClose} />}
+              {active === "spotify" && <SpotifySetup />}
               {active === "themes" && <ThemesTab />}
               {active === "scrobble" && <ScrobbleTab />}
               {active === "discord" && <DiscordTab />}

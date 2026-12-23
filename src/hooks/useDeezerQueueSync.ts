@@ -28,7 +28,7 @@ import {
 } from "../api/deezer";
 import { useToast } from "../contexts/ToastContext";
 import { ensureQid } from "../lib/qid";
-import { isDeezer } from "../lib/provider";
+import { isDeezer, isSpotify } from "../lib/provider";
 import type { Track } from "../types";
 
 type JotaiStore = ReturnType<typeof useStore>;
@@ -261,6 +261,8 @@ export function useDeezerQueueSync() {
       if (!user || !enabled) return;
       // Never hijack an actively playing session in dsone.
       if (store.get(isPlayingAtom)) return;
+      // Nor a paused Spotify: the pull would replace the current track.
+      if (isSpotify(store.get(currentTrackAtom))) return;
       const now = Date.now();
       if (reason === "focus" && now - lastPullCheckRef.current < 4_000) return;
       if (reason === "poll" && now - lastPullCheckRef.current < 11_000) return;
@@ -278,6 +280,7 @@ export function useDeezerQueueSync() {
         // Playback may have started while the pull was in flight: never
         // replace the queue under a playing track.
         if (store.get(isPlayingAtom)) return;
+        if (isSpotify(store.get(currentTrackAtom))) return;
         const active = applyDeezerCloudQueue(store, cloud);
         if (active) {
           lastSyncedSigRef.current = buildQueueSignature(

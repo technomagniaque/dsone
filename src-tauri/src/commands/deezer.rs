@@ -451,6 +451,7 @@ pub async fn play_deezer_track(
     // Gain first, so the pipeline builds at the right level (see
     // play_tidal_track).
     let player = state.audio_player.clone();
+    state.spotify.release().await;
     tokio::task::spawn_blocking(move || {
         player.set_normalization_gain(norm_gain)?;
         player.play_url(&uri, None)
@@ -471,6 +472,7 @@ pub async fn set_next_deezer_track(
     qid: String,
     use_track_gain: bool,
 ) -> Result<StreamInfo, SoneError> {
+    super::spotify::refuse_while_playing(&state)?;
     let (info, uri, gain, rg) =
         resolve_deezer(&app, state.inner(), track_id, use_track_gain).await?;
     state

@@ -12,10 +12,10 @@ import { isAuthenticatedAtom } from "../atoms/auth";
 import { deezerUserAtom, searchProviderAtom } from "../atoms/deezer";
 import { useDeezerMediaPlay } from "../hooks/useDeezerMediaPlay";
 import {
-  matchProvider,
   PROVIDER_LABELS,
-  PROVIDERS,
   resolveSearchProvider,
+  SEARCH_PROVIDERS,
+  type SearchProvider,
 } from "../lib/provider";
 import {
   getTidalImageUrl,
@@ -62,9 +62,17 @@ const TABS: { id: SearchTab; label: string }[] = [
 
 const TAB_IDS: readonly SearchTab[] = TABS.map((t) => t.id);
 // Deezer search has no "top hits" ranking and no videos.
-const TABS_OF: Record<Provider, typeof TABS> = {
+const TABS_OF: Record<SearchProvider, typeof TABS> = {
   tidal: TABS,
   deezer: TABS.filter((t) => t.id !== "tophits" && t.id !== "videos"),
+};
+
+const SEARCH: Record<
+  SearchProvider,
+  (query: string, limit: number) => Promise<SearchResults>
+> = {
+  tidal: (query, limit) => searchTidal(query, limit),
+  deezer: (query, limit) => deezerSearch(query, limit),
 };
 
 interface SearchViewProps {
@@ -124,9 +132,8 @@ export default function SearchView({
     info?: { name: string; picture?: string },
   ) => navArtist(id, info, provider);
   const playMedia = (item: MediaItemType) =>
-    matchProvider<unknown>(
-      { provider },
-      {
+    (
+      ({
         tidal: () => playTidalMedia(item),
         deezer: () => {
           switch (item.type) {
@@ -148,8 +155,8 @@ export default function SearchView({
               );
           }
         },
-      },
-    );
+      }) satisfies Record<SearchProvider, () => unknown>
+    )[provider]();
 
   const {
     favoriteAlbumIds,
@@ -241,13 +248,7 @@ export default function SearchView({
     setLoading(true);
     setError(null);
 
-    matchProvider(
-      { provider },
-      {
-        tidal: () => searchTidal(query.trim(), 50),
-        deezer: () => deezerSearch(query.trim(), 50),
-      },
-    )
+    SEARCH[provider](query.trim(), 50)
       .then((r) => {
         if (active) setResults(r);
       })
@@ -369,7 +370,7 @@ export default function SearchView({
               aria-label="Search source"
               className="mr-3 flex items-center bg-th-hl-med rounded-full p-0.5"
             >
-              {PROVIDERS.map((p) => (
+              {SEARCH_PROVIDERS.map((p) => (
                 <button
                   key={p}
                   role="radio"

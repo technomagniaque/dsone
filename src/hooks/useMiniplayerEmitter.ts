@@ -3,8 +3,6 @@ import { useStore, useAtomValue } from "jotai";
 import {
   currentTrackAtom,
   isPlayingAtom,
-  shuffleAtom,
-  repeatAtom,
   volumeAtom,
   playbackSourceAtom,
   contextSourceAtom,
@@ -20,7 +18,12 @@ import { useDrawer } from "./useDrawer";
 import { useNavigation } from "./useNavigation";
 import { useToast } from "../contexts/ToastContext";
 import { getTrackShareUrl } from "../utils/itemHelpers";
-import { favoriteTrackIdsAtomFor } from "../atoms/providers";
+import {
+  favoriteTrackIdsAtomFor,
+  shownRepeatAtom,
+  shownShuffleAtom,
+} from "../atoms/providers";
+import { spotifyShareUrl } from "../lib/spotifySession";
 import { matchProvider } from "../lib/provider";
 import { deezerViewForSource, getDeezerShareUrl } from "../lib/deezerSources";
 import { deezerFavoriteTrackIdsAtom } from "../atoms/deezer";
@@ -65,8 +68,8 @@ export function useMiniplayerEmitter() {
   const buildState = useCallback((): MiniplayerState => {
     const track = store.get(currentTrackAtom);
     const isPlaying = store.get(isPlayingAtom);
-    const shuffle = store.get(shuffleAtom);
-    const repeat = store.get(repeatAtom);
+    const shuffle = store.get(shownShuffleAtom);
+    const repeat = store.get(shownRepeatAtom);
     const volume = store.get(volumeAtom);
     const favoriteIds = store.get(favoriteTrackIdsAtomFor(track));
     const source =
@@ -128,8 +131,8 @@ export function useMiniplayerEmitter() {
     const atoms = [
       currentTrackAtom,
       isPlayingAtom,
-      shuffleAtom,
-      repeatAtom,
+      shownShuffleAtom,
+      shownRepeatAtom,
       volumeAtom,
       favoriteTrackIdsAtom,
       deezerFavoriteTrackIdsAtom,
@@ -246,8 +249,8 @@ export function useMiniplayerEmitter() {
             toggleShuffle();
             break;
           case "cycle-repeat": {
-            const current = store.get(repeatAtom);
-            store.set(repeatAtom, (current + 1) % 3);
+            const current = store.get(shownRepeatAtom);
+            store.set(shownRepeatAtom, (current + 1) % 3);
             break;
           }
           case "set-volume":
@@ -358,6 +361,7 @@ export function useMiniplayerEmitter() {
                   matchProvider(shareTrack, {
                     tidal: () => getTrackShareUrl(shareTrack.id),
                     deezer: () => getDeezerShareUrl("track", shareTrack.id),
+                    spotify: () => spotifyShareUrl(shareTrack.uri),
                   }),
                 );
                 showToast("Copied share link to clipboard");

@@ -40,7 +40,21 @@ import {
   videoExpandedAtom,
 } from "../atoms/video";
 import { getMixItems, checkNetworkError } from "../api/tidal";
-import { isDeezer, isTidal, playCommandFor, providerOf } from "../lib/provider";
+import {
+  spotifyNext,
+  spotifyPrevious,
+  spotifyRelease,
+  spotifySetShuffle,
+} from "../api/spotify";
+import { shownShuffleAtom } from "../atoms/providers";
+import { leaveSpotify } from "../lib/spotifySession";
+import {
+  isDeezer,
+  isSpotify,
+  isTidal,
+  playCommandFor,
+  providerOf,
+} from "../lib/provider";
 import { useToast } from "../contexts/ToastContext";
 import { stampQid, stampQids, ensureQid } from "../lib/qid";
 import {
@@ -222,6 +236,9 @@ async function invokePlayWithRetry(
   throw new Error("device_busy"); // unreachable
 }
 
+const onSpotify = (command: Promise<void>) =>
+  command.catch((err) => console.error("Spotify did not follow:", err));
+
 export function usePlaybackActions() {
   const store = useStore();
   const { showToast } = useToast();
@@ -288,6 +305,12 @@ export function usePlaybackActions() {
         return { ok: false, reason: "transient" };
       }
       lastPlayInvokeRef.current = now;
+      // Spotify holds the player: put this queue's own track back first, so
+      // the history gets it and not a Spotify one, then let go of the engine.
+      if (isSpotify(store.get(currentTrackAtom))) {
+        leaveSpotify(store);
+        await spotifyRelease().catch(() => {});
+      }
       // VIDEO queue item → render in the <video> player; keep it in the queue so
       // prev/next/history work uniformly. Do NOT touch the audio pipeline beyond stop.
       if (track.itemType === "video") {
@@ -910,6 +933,11 @@ export function usePlaybackActions() {
 
   const playNext = useCallback(
     async (options?: { explicit?: boolean }) => {
+      if (isSpotify(store.get(currentTrackAtom))) {
+        // Soloist moves on by itself; only a press of the button is for it.
+        if (options?.explicit) await onSpotify(spotifyNext());
+        return;
+      }
       if (playNextLockRef.current) return;
       playNextLockRef.current = true;
       store.set(userPausedAtom, false);
@@ -1285,6 +1313,10 @@ export function usePlaybackActions() {
   playNextRef.current = playNext;
 
   const playPrevious = useCallback(async () => {
+    if (isSpotify(store.get(currentTrackAtom))) {
+      await onSpotify(spotifyPrevious());
+      return;
+    }
     if (playNextLockRef.current) return;
     playNextLockRef.current = true;
     try {
@@ -1580,6 +1612,10 @@ export function usePlaybackActions() {
   }, [store, showToast, seekTo]);
 
   const toggleShuffle = useCallback(() => {
+    if (isSpotify(store.get(currentTrackAtom))) {
+      void onSpotify(spotifySetShuffle(!store.get(shownShuffleAtom)));
+      return;
+    }
     const current = store.get(shuffleAtom);
     if (!current) {
       // Turning ON: save current queue as original, then shuffle

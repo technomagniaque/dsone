@@ -17,6 +17,7 @@ mod mpris;
 mod rate_gate;
 mod scrobble;
 mod signal_path;
+mod spotify;
 mod pipeline_probe;
 mod theme_config;
 #[cfg(target_os = "linux")]
@@ -282,6 +283,8 @@ pub struct AppState {
     pub signal_path: Arc<SignalPathTracker>,
     /// Deezer provider (session, catalogue, loopback stream server).
     pub deezer: Arc<deezer::DeezerClient>,
+    /// Spotify, played by its own player into our audio engine.
+    pub spotify: Arc<spotify::SpotifyEngine>,
 }
 
 /// The config directory, resolvable before `AppState` exists — `main.rs` needs
@@ -523,7 +526,15 @@ impl AppState {
         let deezer_reporter =
             deezer::listen_reporter::DeezerListenReporter::new(Arc::clone(&deezer));
 
+        let spotify = Arc::new(spotify::SpotifyEngine::new(
+            &config_dir,
+            Arc::clone(&crypto),
+            proxied_http.clone(),
+            Arc::new(commands::spotify::AppHost(app_handle.clone())),
+        ));
+
         Self {
+            spotify,
             deezer,
             deezer_reporter,
             audio_player,
@@ -726,6 +737,12 @@ pub fn run() {
                         log::warn!("[deezer] stream server not started: {e}");
                     }
                 });
+            }
+
+            // Start Spotify in background, when the user set it up.
+            {
+                let spotify = app.state::<AppState>().spotify.clone();
+                tauri::async_runtime::spawn(async move { spotify.autostart().await });
             }
 
             // Start Overlay server in background (if enabled).
@@ -1137,6 +1154,19 @@ pub fn run() {
             // playback
             commands::playback::play_tidal_track,
             commands::playback::set_next_track,
+            // spotify
+            commands::spotify::spotify_get_state,
+            commands::spotify::spotify_install,
+            commands::spotify::spotify_save_key,
+            commands::spotify::spotify_set_enabled,
+            commands::spotify::spotify_start,
+            commands::spotify::spotify_play,
+            commands::spotify::spotify_resume,
+            commands::spotify::spotify_release,
+            commands::spotify::spotify_next,
+            commands::spotify::spotify_previous,
+            commands::spotify::spotify_set_shuffle,
+            commands::spotify::spotify_set_repeat,
             // deezer
             commands::deezer::deezer_login,
             commands::deezer::start_deezer_login_window,
@@ -1275,6 +1305,7 @@ pub fn run() {
                 let state = app.state::<AppState>();
                 state.discord.send(crate::discord::DiscordCommand::Disconnect);
                 tauri::async_runtime::block_on(async {
+                    state.spotify.stop().await;
                     state.idle_inhibitor.lock().await.uninhibit().await;
                     state.scrobble_manager.flush().await;
                     state.tidal_reporter.flush().await;

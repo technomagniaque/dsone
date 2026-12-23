@@ -81,7 +81,7 @@ export function getTidalVideoUrl(
 }
 
 /** Streaming service an item comes from. Absent means TIDAL. */
-export type Provider = "tidal" | "deezer";
+export type Provider = "tidal" | "deezer" | "spotify";
 
 export interface MediaMetadata {
   tags: string[]; // "LOSSLESS" | "HIRES_LOSSLESS" | "DOLBY_ATMOS"
@@ -138,6 +138,9 @@ export interface Track {
   /** Video thumbnail UUID (videos carry `imageId` instead of `album.cover`). */
   imageId?: string;
   provider?: Provider;
+  /** Spotify only: the real identifier (`spotify:track:…`). `id` is then a
+   *  local number no service knows. */
+  uri?: string;
   _qid?: string;
 }
 
@@ -302,6 +305,7 @@ type ViewTarget =
   | { type: "deezerHome" }
   | { type: "deezerFavorites" }
   | { type: "deezerFlow" }
+  | { type: "spotify" }
   | { type: "tidalLogin" };
 
 export type AppView = ViewTarget & {

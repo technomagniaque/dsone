@@ -26,6 +26,7 @@ import {
 } from "../atoms/favorites";
 import { authTokensAtom } from "../atoms/auth";
 import { getTrackArtistDisplay } from "../utils/itemHelpers";
+import { isSpotify } from "../lib/provider";
 import { usePlaybackActions } from "./usePlaybackActions";
 import { usePlaySource } from "./usePlaySource";
 import {
@@ -187,17 +188,19 @@ export function useMcpBridge() {
   }, []);
 
   useEffect(() => {
-    const nowPlaying: NowPlayingSnapshot | null = currentTrack
-      ? {
-          trackId: currentTrack.id ?? null,
-          title: currentTrack.title ?? "",
-          artist: getTrackArtistDisplay(currentTrack),
-          album: currentTrack.album?.title ?? null,
-          durationSeconds: currentTrack.duration ?? 0,
-          positionSeconds: positionRef.current,
-          isPlaying,
-        }
-      : null;
+    // Spotify does not allow AI assistants to follow or control its playback.
+    const nowPlaying: NowPlayingSnapshot | null =
+      currentTrack && !isSpotify(currentTrack)
+        ? {
+            trackId: currentTrack.id ?? null,
+            title: currentTrack.title ?? "",
+            artist: getTrackArtistDisplay(currentTrack),
+            album: currentTrack.album?.title ?? null,
+            durationSeconds: currentTrack.duration ?? 0,
+            positionSeconds: positionRef.current,
+            isPlaying,
+          }
+        : null;
 
     const merged: QueueTrackSnapshot[] = [...manualQueue, ...queue]
       .slice(0, 50)
@@ -287,21 +290,25 @@ export function useMcpBridge() {
 
     unlisteners.push(
       listen("mcp:pause", () => {
+        if (isSpotify(store.get(currentTrackAtom))) return;
         actionsRef.current.pauseTrack().catch(() => {});
       }),
     );
     unlisteners.push(
       listen("mcp:resume", () => {
+        if (isSpotify(store.get(currentTrackAtom))) return;
         actionsRef.current.resumeTrack().catch(() => {});
       }),
     );
     unlisteners.push(
       listen("mcp:skip-next", () => {
+        if (isSpotify(store.get(currentTrackAtom))) return;
         actionsRef.current.playNext({ explicit: true }).catch(() => {});
       }),
     );
     unlisteners.push(
       listen("mcp:skip-previous", () => {
+        if (isSpotify(store.get(currentTrackAtom))) return;
         actionsRef.current.playPrevious().catch(() => {});
       }),
     );
@@ -312,18 +319,21 @@ export function useMcpBridge() {
     );
     unlisteners.push(
       listen("mcp:toggle-shuffle", () => {
+        if (isSpotify(store.get(currentTrackAtom))) return;
         actionsRef.current.toggleShuffle();
       }),
     );
 
     unlisteners.push(
       listen<{ positionSeconds: number }>("mcp:seek", (e) => {
+        if (isSpotify(store.get(currentTrackAtom))) return;
         actionsRef.current.seekTo(e.payload.positionSeconds).catch(() => {});
       }),
     );
 
     unlisteners.push(
       listen<{ level: number }>("mcp:set-volume", (e) => {
+        if (isSpotify(store.get(currentTrackAtom))) return;
         actionsRef.current.setVolume(e.payload.level).catch(() => {});
       }),
     );
@@ -340,6 +350,7 @@ export function useMcpBridge() {
 
     unlisteners.push(
       listen<{ mode: string }>("mcp:set-repeat", (e) => {
+        if (isSpotify(store.get(currentTrackAtom))) return;
         const map: Record<string, number> = { off: 0, all: 1, one: 2 };
         const v = map[e.payload.mode];
         if (v !== undefined) setRepeat(v);

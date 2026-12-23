@@ -42,7 +42,13 @@ import {
 } from "../atoms/deezer";
 import { deezerRestoreSession, getDeezerQuality } from "../api/deezer";
 import { loadDeezerFavoriteIds } from "../hooks/useDeezer";
-import { favoriteTrackIdsAtomFor } from "../atoms/providers";
+import {
+  favoriteTrackIdsAtomFor,
+  shownRepeatAtom,
+  shownShuffleAtom,
+} from "../atoms/providers";
+import { useSpotifySync } from "../hooks/useSpotifySync";
+import { ownCurrentTrack, spotifyShareUrl } from "../lib/spotifySession";
 import {
   hasKnownProvider,
   isDeezer,
@@ -77,8 +83,6 @@ import {
   manualQueueAtom,
   playbackSourceAtom,
   contextSourceAtom,
-  shuffleAtom,
-  repeatAtom,
   streamInfoAtom,
   signalPathAtom,
   useTrackGainAtom,
@@ -251,6 +255,7 @@ export function AppInitializer() {
   const { addFavoriteTrack, removeFavoriteTrack, isTrackFavorite } =
     useFavorites();
   useMcpBridge();
+  useSpotifySync(setVolume);
   useOverlayBridge();
   const setDrawerOpen = useSetAtom(drawerOpenAtom);
   const setMaximized = useSetAtom(maximizedPlayerAtom);
@@ -800,7 +805,8 @@ export function AppInitializer() {
         if (!dirty) return;
         dirty = false;
 
-        const currentTrack = store.get(currentTrackAtom);
+        // Never Spotify: this snapshot is the TIDAL and Deezer queue.
+        const currentTrack = ownCurrentTrack(store);
         const history = store.get(historyAtom);
         const cappedHistory =
           history.length > MAX_HISTORY_TRACKS
@@ -1365,6 +1371,7 @@ export function AppInitializer() {
           url: matchProvider(track, {
             tidal: () => `tidal://track/${track.id}`,
             deezer: () => getDeezerShareUrl("track", track.id),
+            spotify: () => spotifyShareUrl(track.uri),
           }),
           qualityText: formatStreamQuality(streamInfo),
           albumArtist: albumArtistName || null,
@@ -1418,22 +1425,22 @@ export function AppInitializer() {
 
   useEffect(() => {
     const push = () => {
-      invoke("update_mpris_shuffle", { enabled: store.get(shuffleAtom) }).catch(
-        () => {},
-      );
+      invoke("update_mpris_shuffle", {
+        enabled: store.get(shownShuffleAtom),
+      }).catch(() => {});
     };
     push();
-    return store.sub(shuffleAtom, push);
+    return store.sub(shownShuffleAtom, push);
   }, [store]);
 
   useEffect(() => {
     const push = () => {
-      invoke("update_mpris_loop_status", { mode: store.get(repeatAtom) }).catch(
-        () => {},
-      );
+      invoke("update_mpris_loop_status", {
+        mode: store.get(shownRepeatAtom),
+      }).catch(() => {});
     };
     push();
-    return store.sub(repeatAtom, push);
+    return store.sub(shownRepeatAtom, push);
   }, [store]);
 
   useEffect(() => {
@@ -1449,12 +1456,12 @@ export function AppInitializer() {
       setVolume(Math.max(0, Math.min(1, event.payload)));
     });
     const unlistenShuffle = listen<boolean>("mpris:set-shuffle", (event) => {
-      if (store.get(shuffleAtom) !== event.payload) {
+      if (store.get(shownShuffleAtom) !== event.payload) {
         toggleShuffle();
       }
     });
     const unlistenLoop = listen<number>("mpris:set-loop-status", (event) => {
-      store.set(repeatAtom, event.payload);
+      store.set(shownRepeatAtom, event.payload);
     });
     const unlistenSetPosition = listen<number>(
       "mpris:set-position",
@@ -1532,7 +1539,7 @@ export function AppInitializer() {
     },
     toggleShuffle,
     toggleRepeat: () => {
-      store.set(repeatAtom, (store.get(repeatAtom) + 1) % 3);
+      store.set(shownRepeatAtom, (store.get(shownRepeatAtom) + 1) % 3);
     },
     focusSearch: () => {
       window.dispatchEvent(new CustomEvent("focus-search"));

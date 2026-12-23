@@ -32,6 +32,7 @@ import DeezerTracksView from "./components/deezer/DeezerTracksView";
 import DeezerPlaylistView from "./components/deezer/DeezerPlaylistView";
 import DeezerArtistPage from "./components/deezer/DeezerArtistPage";
 import { decorationsAtom, hideTitleBarAtom } from "./atoms/ui";
+import SpotifyPage from "./components/spotify/SpotifyPage";
 import { ToastProvider } from "./contexts/ToastContext";
 import { matchProvider, providerOf } from "./lib/provider";
 import { useTheme } from "./hooks/useTheme";
@@ -115,6 +116,7 @@ function AppContent() {
               onBack={navigateHome}
             />
           ),
+          spotify: () => <SpotifyPage />,
         });
       case "favorites":
         return <FavoritesView onBack={navigateHome} />;
@@ -156,6 +158,7 @@ function AppContent() {
               onBack={navigateHome}
             />
           ),
+          spotify: () => <SpotifyPage />,
         });
       case "artistTracks":
         return (
@@ -211,6 +214,8 @@ function AppContent() {
         return <DeezerTracksView key="favorites" kind="favorites" />;
       case "deezerFlow":
         return <DeezerTracksView key="flow" kind="flow" />;
+      case "spotify":
+        return <SpotifyPage />;
       case "tidalLogin":
         return isAuthenticated ? <Home /> : <Login />;
       case "home":

@@ -12,12 +12,7 @@ import {
 } from "lucide-react";
 import { useState, useEffect, useRef, useCallback, memo } from "react";
 import { useAtomValue, useSetAtom, useAtom } from "jotai";
-import {
-  currentTrackAtom,
-  isPlayingAtom,
-  repeatAtom,
-  shuffleAtom,
-} from "../atoms/playback";
+import { currentTrackAtom, isPlayingAtom } from "../atoms/playback";
 import { useFavorites } from "../hooks/useFavorites";
 import {
   maximizedPlayerAtom,
@@ -48,6 +43,8 @@ import VolumeSlider from "./VolumeSlider";
 import { getTrackLyrics } from "../api/tidal";
 import { deezerGetLyrics } from "../api/deezer";
 import { parseLrc, type LrcLine } from "../lib/lrc";
+import { shownRepeatAtom, shownShuffleAtom } from "../atoms/providers";
+import { NO_LYRICS } from "../lib/spotifySession";
 import { matchProvider } from "../lib/provider";
 import { themeAtom } from "../atoms/theme";
 
@@ -291,9 +288,9 @@ const MaxTransportBar = memo(function MaxTransportBar({
   bgBaseRgb: string;
 }) {
   const isPlaying = useAtomValue(isPlayingAtom);
-  const [repeatMode, setRepeatMode] = useAtom(repeatAtom);
+  const [repeatMode, setRepeatMode] = useAtom(shownRepeatAtom);
 
-  const isShuffle = useAtomValue(shuffleAtom);
+  const isShuffle = useAtomValue(shownShuffleAtom);
   const [showLyrics, setShowLyrics] = useAtom(maximizedLyricsAtom);
   const [signalPathOpen, setSignalPathOpen] = useState(false);
   const { pauseTrack, resumeTrack, playNext, playPrevious, toggleShuffle } =
@@ -574,6 +571,7 @@ const MaximizedLyrics = memo(function MaximizedLyrics({
     const fetchLyrics = matchProvider(currentTrack, {
       tidal: () => getTrackLyrics(currentTrack.id),
       deezer: () => deezerGetLyrics(currentTrack.id),
+      spotify: () => Promise.resolve(NO_LYRICS),
     });
 
     fetchLyrics

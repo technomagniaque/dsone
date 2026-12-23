@@ -29,6 +29,15 @@ impl Crypto {
         Ok(Self { cipher })
     }
 
+    /// A fixed key, for tests. `new` reads and writes the OS keyring, where a
+    /// test run on a real desktop would meet the user's own master key.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        Self {
+            cipher: Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&[7; 32])),
+        }
+    }
+
     /// Encrypt plaintext. Returns `[magic][version][nonce][ciphertext+tag]`.
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>, SoneError> {
         let nonce = Aes256Gcm::generate_nonce(&mut OsRng);

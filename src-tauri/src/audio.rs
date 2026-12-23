@@ -161,6 +161,19 @@ pub(crate) fn is_loopback_uri(uri: &str) -> bool {
     uri.starts_with("http://127.0.0.1:") || uri.starts_with("http://[::1]:")
 }
 
+/// End of the path of a stream produced as it is played (Spotify through
+/// Soloist). See `is_live_stream`.
+pub(crate) const LIVE_STREAM_SUFFIX: &str = "/live.wav";
+
+/// A loopback stream produced as it is played, whose clock is this player.
+/// There is nothing to fetch in advance: every buffer ahead of the sound card
+/// only delays pause, skip and seek. The 30 s of lookahead and the 15 s of
+/// decoded reservoir meant for the network would let the source run minutes
+/// ahead of what is heard.
+fn is_live_stream(uri: &str) -> bool {
+    is_loopback_uri(uri) && uri.ends_with(LIVE_STREAM_SUFFIX)
+}
+
 /// The route for one URI: loopback URIs are always direct, even when the
 /// proxy plan is blocked; everything else follows the plan.
 fn route_for_uri(
@@ -410,6 +423,22 @@ fn send_chunk(
     }
 }
 
+/// Waits until fewer than `max` commands are queued for the writer. The queue
+/// itself is sized for the network and holds several seconds.
+fn wait_for_backlog(
+    tx: &crossbeam_channel::Sender<WriterCommand>,
+    max: usize,
+    closing: &AtomicBool,
+) -> Result<(), gst::FlowError> {
+    while tx.len() >= max {
+        if closing.load(Ordering::Acquire) {
+            return Err(gst::FlowError::Flushing);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    Ok(())
+}
+
 const WRITER_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Stops an ALSA writer without ever blocking past `timeout`. The stop flag is
@@ -648,12 +677,30 @@ const STREAM_BUFFER_DURATION_NS: i64 = 30_000_000_000;
 /// duration, not this, is what binds.
 const STREAM_BUFFER_SIZE_BYTES: i32 = 40 * 1024 * 1024;
 
+/// The same budget for a live stream: 40 ms of 24/44.1 stereo.
+const LIVE_BUFFER_SIZE_BYTES: i32 = 10 * 1024;
+const LIVE_BUFFER_DURATION_NS: i64 = 40_000_000;
+
+/// Decoded reservoir in front of `concat`: a cushion against a slow network,
+/// which a live stream does not need.
+const BRANCH_QUEUE_NS: u64 = 15_000_000_000;
+const LIVE_BRANCH_QUEUE_NS: u64 = 40_000_000;
+
+/// Chunks a live stream may have waiting for the ALSA writer.
+const LIVE_WRITER_BACKLOG: usize = 4;
+
 fn make_stream_decodebin(uri: &str) -> Result<gst::Element, String> {
+    let live = is_live_stream(uri);
+    let (duration, size) = if live {
+        (LIVE_BUFFER_DURATION_NS, LIVE_BUFFER_SIZE_BYTES)
+    } else {
+        (STREAM_BUFFER_DURATION_NS, STREAM_BUFFER_SIZE_BYTES)
+    };
     gst::ElementFactory::make("uridecodebin")
         .property("uri", uri)
-        .property("buffer-duration", STREAM_BUFFER_DURATION_NS)
-        .property("buffer-size", STREAM_BUFFER_SIZE_BYTES)
-        .property("use-buffering", true)
+        .property("buffer-duration", duration)
+        .property("buffer-size", size)
+        .property("use-buffering", !live)
         .build()
         .map_err(|e| format!("Failed to create uridecodebin: {e}"))
 }
@@ -680,7 +727,7 @@ fn attach_next_bin(
     // Same props as the first branch's queue: 15s of decoded reservoir ahead of
     // concat — comfortable cushion against slow-internet rebuffering.
     let branch_queue = gst::ElementFactory::make("queue")
-        .property("max-size-time", 15_000_000_000u64)
+        .property("max-size-time", BRANCH_QUEUE_NS)
         .property("max-size-buffers", 0u32)
         .property("max-size-bytes", 0u32)
         .build()
@@ -2544,7 +2591,14 @@ impl AudioPlayer {
                                 // the current track plays. With one branch it's a passthrough.
                                 // 15s of decoded reservoir for slow-internet cushion.
                                 let branch_queue = gst::ElementFactory::make("queue")
-                                    .property("max-size-time", 15_000_000_000u64)
+                                    .property(
+                                        "max-size-time",
+                                        if is_live_stream(&uri) {
+                                            LIVE_BRANCH_QUEUE_NS
+                                        } else {
+                                            BRANCH_QUEUE_NS
+                                        },
+                                    )
                                     .property("max-size-buffers", 0u32)
                                     .property("max-size-bytes", 0u32)
                                     .build()
@@ -4223,8 +4277,9 @@ fn build_appsink_pipeline(
         );
     }
 
+    let live = is_live_stream(uri);
     let appsink = gst_app::AppSink::builder()
-        .max_buffers(20)
+        .max_buffers(if live { 2 } else { 20 })
         .sync(false)
         .build();
 
@@ -4555,6 +4610,9 @@ fn build_appsink_pipeline(
                 let data = map.as_slice().to_vec();
                 let generation = chunk_gen.load(Ordering::Acquire);
 
+                if live {
+                    wait_for_backlog(&writer_tx, LIVE_WRITER_BACKLOG, &sink_closing)?;
+                }
                 send_chunk(
                     &writer_tx,
                     AudioChunk {

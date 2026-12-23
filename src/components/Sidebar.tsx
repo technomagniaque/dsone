@@ -7,6 +7,7 @@ import {
   Music,
   User,
   FolderOpen,
+  AudioLines,
 } from "lucide-react";
 import SortDropdown from "./SortDropdown";
 import { useInfiniteScroll } from "../hooks/useInfiniteScroll";
@@ -64,6 +65,7 @@ import {
 import { sidebarCollapsedAtom, feedUnseenCountAtom } from "../atoms/ui";
 import { currentViewAtom } from "../atoms/navigation";
 import AiBadge from "./AiBadge";
+import { spotifyStateAtom } from "../atoms/spotify";
 import DeezerSidebarSection from "./deezer/DeezerSidebarSection";
 import { deezerUserAtom } from "../atoms/deezer";
 
@@ -79,11 +81,13 @@ export default function Sidebar() {
     navigateToFeed,
     navigateToLibraryViewAll,
     navigateToPlaylistFolder,
+    navigateTo,
   } = useNavigation();
   const currentView = useAtomValue(currentViewAtom);
   const feedUnseenCount = useAtomValue(feedUnseenCountAtom);
   const { authTokens, isAuthenticated: tidalSignedIn } = useAuth();
   const deezerSignedIn = !!useAtomValue(deezerUserAtom);
+  const spotifySupported = useAtomValue(spotifyStateAtom).supported;
   const [isCollapsed, setIsCollapsed] = useAtom(sidebarCollapsedAtom);
   const [activeFilter, setActiveFilter] = useState<
     "playlists" | "albums" | "artists" | "mixes"
@@ -487,6 +491,20 @@ export default function Sidebar() {
 
       {deezerSignedIn && (
         <DeezerSidebarSection collapsed={isCollapsed} fill={!tidalSignedIn} />
+      )}
+
+      {spotifySupported && (
+        <button
+          onClick={() => navigateTo({ type: "spotify" })}
+          title="Spotify"
+          className={`shrink-0 px-4 pt-3 pb-1 flex items-center gap-2 text-[11px] font-bold tracking-[1.2px] uppercase transition-colors ${
+            currentView.type === "spotify"
+              ? "text-th-accent"
+              : "text-th-text-faint hover:text-th-text-primary"
+          } ${isCollapsed ? "justify-center" : ""}`}
+        >
+          {isCollapsed ? <AudioLines size={16} /> : "Spotify"}
+        </button>
       )}
 
       {/* Library Header (TIDAL) */}
