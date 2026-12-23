@@ -505,7 +505,22 @@ impl DiskCache {
         inner.remove_entry(&hash);
     }
 
-    /// Clear the entire cache (e.g. on logout).
+    /// Forget what one service cached. The others keep theirs.
+    pub async fn clear_service(&self, service: &str) {
+        let mut inner = self.inner.write().await;
+        let mine: Vec<(String, CacheTier)> = inner
+            .index
+            .iter()
+            .filter(|(_, e)| service_of(&e.tags, e.tier) == Some(service))
+            .map(|(hash, e)| (hash.clone(), e.tier))
+            .collect();
+        for (hash, tier) in mine {
+            self.remove_files(&hash, tier);
+            inner.remove_entry(&hash);
+        }
+    }
+
+    /// Clear the entire cache, at the user's request.
     pub async fn clear(&self) {
         let mut inner = self.inner.write().await;
         inner.index.clear();
@@ -648,6 +663,38 @@ impl DiskCache {
 }
 
 // ---------------------------------------------------------------------------
+// Which service an entry belongs to
+// ---------------------------------------------------------------------------
+
+const SERVICE_TAG: &str = "service:";
+
+/// Data without a tag is TIDAL's, the only service that cached any before the
+/// tag existed. A picture without one is nobody's: it expires on its own.
+fn service_of(tags: &[String], tier: CacheTier) -> Option<&str> {
+    tags.iter()
+        .find_map(|t| t.strip_prefix(SERVICE_TAG))
+        .or((tier != CacheTier::Image).then_some("tidal"))
+}
+
+/// The tag of a picture, from the host that serves it.
+pub fn image_service_tag(url: &str) -> Option<&'static str> {
+    let host = url.split("://").nth(1)?.split(['/', '?', '#', ':']).next()?;
+    let served_by = |domain: &str| {
+        host.strip_suffix(domain)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    };
+    if served_by("tidal.com") {
+        Some("service:tidal")
+    } else if served_by("dzcdn.net") || served_by("deezer.com") {
+        Some("service:deezer")
+    } else if served_by("scdn.co") || served_by("spotifycdn.com") {
+        Some("service:spotify")
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Key hashing
 // ---------------------------------------------------------------------------
 
@@ -662,5 +709,47 @@ mod schema_tests {
     #[test]
     fn schema_bumped_for_ai_field() {
         const { assert!(super::CURRENT_SCHEMA_VERSION >= 6) };
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+
+    async fn has(cache: &DiskCache, key: &str, tier: CacheTier) -> bool {
+        !matches!(cache.get(key, tier).await, CacheResult::Miss)
+    }
+
+    #[tokio::test]
+    async fn clearing_a_service_leaves_the_others_alone() {
+        use CacheTier::{Dynamic, Image, StaticMeta};
+        let dir = tempfile::tempdir().unwrap();
+        let crypto = Arc::new(Crypto::for_test());
+        let cache = DiskCache::new(dir.path(), crypto.clone());
+        cache.put("album:1", b"x", StaticMeta, &["album:1"]).await.unwrap();
+        cache.put("sp", b"x", Dynamic, &["service:spotify"]).await.unwrap();
+        cache.put("t.jpg", b"x", Image, &["image", "service:tidal"]).await.unwrap();
+        cache.put("d.jpg", b"x", Image, &["image", "service:deezer"]).await.unwrap();
+        cache.put("old.jpg", b"x", Image, &["image"]).await.unwrap();
+
+        // Also what a restart finds on disk.
+        cache.clear_service("tidal").await;
+        for cache in [cache, DiskCache::new(dir.path(), crypto)] {
+            assert!(!has(&cache, "album:1", StaticMeta).await);
+            assert!(!has(&cache, "t.jpg", Image).await);
+            assert!(has(&cache, "sp", Dynamic).await);
+            assert!(has(&cache, "d.jpg", Image).await);
+            assert!(has(&cache, "old.jpg", Image).await);
+        }
+    }
+
+    #[test]
+    fn pictures_are_tagged_by_host() {
+        let tag = image_service_tag;
+        assert_eq!(tag("https://resources.tidal.com/images/a.jpg"), Some("service:tidal"));
+        assert_eq!(tag("https://cdn-images.dzcdn.net/a.jpg"), Some("service:deezer"));
+        assert_eq!(tag("https://i.scdn.co/image/a"), Some("service:spotify"));
+        assert_eq!(tag("https://nottidal.com/a.jpg"), None);
+        assert_eq!(tag("https://example.org/?u=https://tidal.com/"), None);
     }
 }
