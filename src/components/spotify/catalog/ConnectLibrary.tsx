@@ -78,7 +78,7 @@ export default function ConnectLibrary() {
           >
             Spotify&apos;s developer site
           </button>
-          , create an app with your Premium account and tick “Web API”.
+          , click “Create app”, with your Premium account.
         </li>
         <li>
           As its redirect URI, enter{" "}
