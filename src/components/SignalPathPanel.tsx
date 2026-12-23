@@ -26,6 +26,7 @@ import { useSignalPathRefresh } from "../hooks/useSignalPathRefresh";
 import { useAudioOutputProfiles } from "../hooks/useAudioOutputProfiles";
 import { useEscapeDismiss } from "../hooks/useEscapeDismiss";
 import { DISMISS_PRIORITY } from "../lib/dismissStack";
+import { isDeezer, PROVIDER_LABELS, providerOf } from "../lib/provider";
 
 interface SignalPathPanelProps {
   open: boolean;
@@ -86,14 +87,11 @@ export default function SignalPathPanel({
         ? 16
         : null;
   const sourceCodec = streamInfo?.codec;
-  const sourceProvider =
-    currentTrack?.provider === "deezer"
-      ? "DEEZER"
-      : currentTrack
-        ? "TIDAL"
-        : null;
+  const sourceProvider = currentTrack
+    ? PROVIDER_LABELS[providerOf(currentTrack)].toUpperCase()
+    : null;
   const isDeezerFlac =
-    sourceProvider === "DEEZER" && sourceCodec?.toUpperCase() === "FLAC";
+    isDeezer(currentTrack) && sourceCodec?.toUpperCase() === "FLAC";
   const sourceBits = isDeezerFlac
     ? (decodedBits ?? streamInfo?.bitDepth ?? null)
     : (streamInfo?.bitDepth ?? decodedBits);

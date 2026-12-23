@@ -19,8 +19,7 @@ import AiBadge from "./AiBadge";
 import { formatTime } from "../lib/format";
 import { isNavigableSource } from "../lib/playbackSource";
 import { deezerViewForSource } from "../lib/deezerSources";
-import { isDeezer } from "../lib/provider";
-import { deezerFavoriteTrackIdsAtom } from "../atoms/deezer";
+import { favoriteTrackIdsAtomFor } from "../atoms/providers";
 import { getTrackArtistDisplay } from "../utils/itemHelpers";
 import TidalImage from "./TidalImage";
 import { useCallback, useRef, useState, useEffect, memo } from "react";
@@ -37,7 +36,7 @@ import {
   videoPlayingAtom,
   videoFullscreenAtom,
 } from "../atoms/video";
-import { favoriteTrackIdsAtom, favoriteVideoIdsAtom } from "../atoms/favorites";
+import { favoriteVideoIdsAtom } from "../atoms/favorites";
 import { maximizedPlayerAtom } from "../atoms/ui";
 import { usePlaybackActions } from "../hooks/usePlaybackActions";
 import { useVideoPlayback } from "../hooks/useVideoPlayback";
@@ -168,8 +167,7 @@ const TrackInfoSection = memo(function TrackInfoSection() {
 
 const FavoriteButton = memo(function FavoriteButton() {
   const currentTrack = useAtomValue(currentTrackAtom);
-  const favoriteTrackIds = useAtomValue(favoriteTrackIdsAtom);
-  const deezerFavoriteTrackIds = useAtomValue(deezerFavoriteTrackIdsAtom);
+  const favoriteTrackIds = useAtomValue(favoriteTrackIdsAtomFor(currentTrack));
   const favoriteVideoIds = useAtomValue(favoriteVideoIdsAtom);
   const {
     addFavoriteTrack,
@@ -180,12 +178,7 @@ const FavoriteButton = memo(function FavoriteButton() {
 
   const isVideo = currentTrack?.itemType === "video";
   const isLiked = currentTrack
-    ? (isVideo
-        ? favoriteVideoIds
-        : isDeezer(currentTrack)
-          ? deezerFavoriteTrackIds
-          : favoriteTrackIds
-      ).has(currentTrack.id)
+    ? (isVideo ? favoriteVideoIds : favoriteTrackIds).has(currentTrack.id)
     : false;
 
   const toggleLike = useCallback(async () => {

@@ -33,6 +33,7 @@ import DeezerPlaylistView from "./components/deezer/DeezerPlaylistView";
 import DeezerArtistPage from "./components/deezer/DeezerArtistPage";
 import { decorationsAtom, hideTitleBarAtom } from "./atoms/ui";
 import { ToastProvider } from "./contexts/ToastContext";
+import { matchProvider, providerOf } from "./lib/provider";
 import { useTheme } from "./hooks/useTheme";
 import { useZoom } from "./hooks/useZoom";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -89,7 +90,7 @@ function AppContent() {
       case "album":
         return (
           <AlbumView
-            key={`${currentView.provider ?? "tidal"}:${currentView.albumId}`}
+            key={`${providerOf(currentView)}:${currentView.albumId}`}
             albumId={currentView.albumId}
             albumInfo={currentView.albumInfo}
             provider={currentView.provider}
@@ -97,24 +98,24 @@ function AppContent() {
           />
         );
       case "playlist":
-        if (currentView.provider === "deezer") {
-          return (
+        return matchProvider(currentView, {
+          tidal: () => (
+            <PlaylistView
+              key={currentView.playlistId}
+              playlistId={currentView.playlistId}
+              playlistInfo={currentView.playlistInfo}
+              onBack={navigateHome}
+            />
+          ),
+          deezer: () => (
             <DeezerPlaylistView
               key={`deezer:${currentView.playlistId}`}
               playlistId={currentView.playlistId}
               playlistInfo={currentView.playlistInfo}
               onBack={navigateHome}
             />
-          );
-        }
-        return (
-          <PlaylistView
-            key={currentView.playlistId}
-            playlistId={currentView.playlistId}
-            playlistInfo={currentView.playlistInfo}
-            onBack={navigateHome}
-          />
-        );
+          ),
+        });
       case "favorites":
         return <FavoritesView onBack={navigateHome} />;
       case "search":
@@ -138,24 +139,24 @@ function AppContent() {
           />
         );
       case "artist":
-        if (currentView.provider === "deezer") {
-          return (
+        return matchProvider(currentView, {
+          tidal: () => (
+            <ArtistPage
+              key={currentView.artistId}
+              artistId={currentView.artistId}
+              artistInfo={currentView.artistInfo}
+              onBack={navigateHome}
+            />
+          ),
+          deezer: () => (
             <DeezerArtistPage
               key={`deezer:${currentView.artistId}`}
               artistId={currentView.artistId}
               artistInfo={currentView.artistInfo}
               onBack={navigateHome}
             />
-          );
-        }
-        return (
-          <ArtistPage
-            key={currentView.artistId}
-            artistId={currentView.artistId}
-            artistInfo={currentView.artistInfo}
-            onBack={navigateHome}
-          />
-        );
+          ),
+        });
       case "artistTracks":
         return (
           <ArtistTracksPage

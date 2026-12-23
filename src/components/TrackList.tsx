@@ -25,9 +25,9 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useAtomValue, atom } from "jotai";
 import { currentTrackAtom, isPlayingAtom } from "../atoms/playback";
-import { favoriteTrackIdsAtom, favoriteVideoIdsAtom } from "../atoms/favorites";
-import { deezerFavoriteTrackIdsAtom } from "../atoms/deezer";
-import { isDeezer, isSameTrack } from "../lib/provider";
+import { favoriteVideoIdsAtom } from "../atoms/favorites";
+import { favoriteTrackIdsAtomFor } from "../atoms/providers";
+import { isSameTrack, providerOf } from "../lib/provider";
 import { useNavigation } from "../hooks/useNavigation";
 import { useFavorites } from "../hooks/useFavorites";
 import { useToast } from "../contexts/ToastContext";
@@ -125,11 +125,9 @@ const TrackRow = memo(function TrackRow({
   onTrackRemoved,
   onAddToCurrentPlaylist,
 }: TrackRowProps) {
-  const favoriteTrackIds = useAtomValue(favoriteTrackIdsAtom);
-  const deezerFavoriteTrackIds = useAtomValue(deezerFavoriteTrackIdsAtom);
+  const favoriteTrackIds = useAtomValue(favoriteTrackIdsAtomFor(track));
   const favoriteVideoIds = useAtomValue(favoriteVideoIdsAtom);
   const { navigateToAlbum } = useNavigation();
-  const deezer = isDeezer(track);
   const {
     addFavoriteTrack,
     removeFavoriteTrack,
@@ -184,9 +182,7 @@ const TrackRow = memo(function TrackRow({
   const isUnavailable = !isVideo && isTrackUnavailable(track) && !isActive;
   const isInactive = isBlocked || isUnavailable;
 
-  const isFav = isVideo
-    ? favoriteVideoIds.has(track.id)
-    : (deezer ? deezerFavoriteTrackIds : favoriteTrackIds).has(track.id);
+  const isFav = (isVideo ? favoriteVideoIds : favoriteTrackIds).has(track.id);
 
   const toggleFavorite = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -441,7 +437,7 @@ const TrackRow = memo(function TrackRow({
             {playlistMenuOpen && (
               <AddToPlaylistMenu
                 trackIds={[track.id]}
-                provider={deezer ? "deezer" : "tidal"}
+                provider={providerOf(track)}
                 anchorRef={plusButtonRef}
                 onClose={() => setPlaylistMenuOpen(false)}
               />

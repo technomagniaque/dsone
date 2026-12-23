@@ -14,6 +14,7 @@ import {
 import { deezerPlaylistsVersionAtom, deezerUserAtom } from "../atoms/deezer";
 import { useContextMenu } from "../hooks/useContextMenu";
 import { useEscapeDismiss } from "../hooks/useEscapeDismiss";
+import { isDeezer, isTidal, matchProvider } from "../lib/provider";
 import { DISMISS_PRIORITY } from "../lib/dismissStack";
 import { type Playlist, type Provider, getTidalImageUrl } from "../types";
 import { playlistCountLabel } from "../utils/itemHelpers";
@@ -96,34 +97,40 @@ export function CreatePlaylistModal({
     setError(null);
     setSaving(true);
     try {
-      let playlist: Playlist;
-      if (provider === "deezer") {
-        const id = await deezerCreatePlaylist(
-          title.trim(),
-          description.trim(),
-          isPublic,
-          trackIds,
-        );
-        playlist = {
-          uuid: String(id),
-          title: title.trim(),
-          description: description.trim(),
-          numberOfTracks: trackIds.length,
-          creator: deezerUser
-            ? { id: deezerUser.id, name: deezerUser.name }
-            : undefined,
-          provider: "deezer",
-        } as Playlist;
-      } else {
-        playlist = await createPlaylist(
-          title.trim(),
-          description.trim(),
-          isPublic ? "PUBLIC" : "UNLISTED",
-        );
-        if (trackIds.length > 0) {
-          await addTracksToPlaylist(playlist.uuid, trackIds);
-        }
-      }
+      const playlist = await matchProvider<Promise<Playlist>>(
+        { provider },
+        {
+          tidal: async () => {
+            const created = await createPlaylist(
+              title.trim(),
+              description.trim(),
+              isPublic ? "PUBLIC" : "UNLISTED",
+            );
+            if (trackIds.length > 0) {
+              await addTracksToPlaylist(created.uuid, trackIds);
+            }
+            return created;
+          },
+          deezer: async () => {
+            const id = await deezerCreatePlaylist(
+              title.trim(),
+              description.trim(),
+              isPublic,
+              trackIds,
+            );
+            return {
+              uuid: String(id),
+              title: title.trim(),
+              description: description.trim(),
+              numberOfTracks: trackIds.length,
+              creator: deezerUser
+                ? { id: deezerUser.id, name: deezerUser.name }
+                : undefined,
+              provider: "deezer",
+            } as Playlist;
+          },
+        },
+      );
       pushRecentPlaylistId(provider, playlist.uuid);
       showToast(`Created playlist "${title.trim()}"`);
       onCreated(playlist);
@@ -417,7 +424,9 @@ export default function AddToPlaylistMenu({
   placement,
   onClose,
 }: AddToPlaylistMenuProps) {
-  const deezer = provider === "deezer";
+  const from = { provider };
+  const tidal = isTidal(from);
+  const deezer = isDeezer(from);
   const { addTracksToPlaylist: addTidalTracks } = usePlaylists();
   const { showToast } = useToast();
   const setAddedToFolder = useSetAtom(addedToFolderAtom);
@@ -425,13 +434,20 @@ export default function AddToPlaylistMenu({
   const [deezerPlaylists, setDeezerPlaylists] = useState<Playlist[]>([]);
   const bumpDeezerPlaylists = useSetAtom(deezerPlaylistsVersionAtom);
   const authTokens = useAtomValue(authTokensAtom);
-  const allPlaylists = deezer ? deezerPlaylists : tidalPlaylists;
+  const allPlaylists = matchProvider(from, {
+    tidal: () => tidalPlaylists,
+    deezer: () => deezerPlaylists,
+  });
   const addTracksToPlaylist = useCallback(
     (playlistId: string, ids: number[]) =>
-      deezer
-        ? deezerAddTracksToPlaylist(Number(playlistId), ids)
-        : addTidalTracks(playlistId, ids),
-    [deezer, addTidalTracks],
+      matchProvider<Promise<unknown>>(
+        { provider },
+        {
+          tidal: () => addTidalTracks(playlistId, ids),
+          deezer: () => deezerAddTracksToPlaylist(Number(playlistId), ids),
+        },
+      ),
+    [provider, addTidalTracks],
   );
 
   // Deezer: the user's editable playlists, fetched on each open.
@@ -457,7 +473,7 @@ export default function AddToPlaylistMenu({
 
   // Lazy-fetch all playlists on first open
   useEffect(() => {
-    if (deezer || tidalPlaylists.length > 0 || !authTokens?.user_id) return;
+    if (!tidal || tidalPlaylists.length > 0 || !authTokens?.user_id) return;
     let cancelled = false;
     const userId = authTokens.user_id;
     const PAGE = 500;
@@ -484,7 +500,7 @@ export default function AddToPlaylistMenu({
     return () => {
       cancelled = true;
     };
-  }, [deezer, tidalPlaylists.length, authTokens?.user_id, setTidalPlaylists]);
+  }, [tidal, tidalPlaylists.length, authTokens?.user_id, setTidalPlaylists]);
 
   const { menuRef, style } = useContextMenu({
     anchorRef,
@@ -533,8 +549,13 @@ export default function AddToPlaylistMenu({
         );
         setTimeout(onClose, 500);
         // Reset so next open re-fetches all playlists
-        if (deezer) bumpDeezerPlaylists((v) => v + 1);
-        else setTidalPlaylists([]);
+        matchProvider(
+          { provider },
+          {
+            tidal: () => setTidalPlaylists([]),
+            deezer: () => bumpDeezerPlaylists((v) => v + 1),
+          },
+        );
       } catch (err: any) {
         const extractErrorText = (e: unknown): string => {
           const parts: string[] = [];
@@ -591,7 +612,6 @@ export default function AddToPlaylistMenu({
     [
       addTracksToPlaylist,
       provider,
-      deezer,
       bumpDeezerPlaylists,
       setTidalPlaylists,
       trackIds,
@@ -825,8 +845,9 @@ export default function AddToPlaylistMenu({
           provider={provider}
           onClose={() => setShowCreateModal(false)}
           onCreated={(playlist) => {
-            if (deezer) {
-              bumpDeezerPlaylists((v) => v + 1);
+            if (!tidal) {
+              // No folders outside TIDAL: refetching the list is enough.
+              if (deezer) bumpDeezerPlaylists((v) => v + 1);
               setShowCreateModal(false);
               onClose();
               return;
