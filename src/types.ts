@@ -706,7 +706,8 @@ export interface PlaybackSource {
   tracks: QueuedTrack[];
 }
 
-export interface PlaybackSnapshot {
+/** The queue of one service, as saved. */
+export interface SavedQueue {
   currentTrack: Track | null;
   queue: Track[];
   history: Track[];
@@ -730,6 +731,16 @@ export interface PlaybackSnapshot {
     mixType?: string;
     tracks: Track[];
   } | null;
+}
+
+/** The queue on the player is saved flat, as versions with a single queue did,
+ *  so that they can still read it. */
+export interface PlaybackSnapshot extends SavedQueue {
+  /** Absent from the snapshots of those versions, where services are mixed. */
+  service?: Provider;
+  waiting?: Partial<
+    Record<Provider, SavedQueue & { shuffle?: boolean | null }>
+  >;
 }
 
 /** @public */

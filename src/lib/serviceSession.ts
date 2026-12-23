@@ -2,34 +2,26 @@ import { invoke } from "@tauri-apps/api/core";
 import type { createStore } from "jotai";
 import { currentViewAtom } from "../atoms/navigation";
 import {
-  contextSourceAtom,
+  QUEUED_SERVICES,
   currentTrackAtom,
-  historyAtom,
   isPlayingAtom,
-  manualQueueAtom,
-  originalQueueAtom,
-  playbackSourceAtom,
-  queueAtom,
-  queueEpochAtom,
+  playerServiceAtom,
   streamInfoAtom,
   userPausedAtom,
 } from "../atoms/playback";
 import { lastViewsAtom } from "../atoms/service";
 import { parkedTrackAtom } from "../atoms/spotify";
-import type { PlaybackSource, Provider } from "../types";
+import type { Provider } from "../types";
 import { providerOf } from "./provider";
 import { saveSearchHistory } from "./searchHistory";
+import { bringQueue, emptyQueue, isWaiting } from "./serviceQueue";
 import { viewService } from "./serviceViews";
 
 type Store = ReturnType<typeof createStore>;
 
-const sourceIsOf = (source: PlaybackSource | null, service: Provider) =>
-  !!source?.tracks.length &&
-  source.tracks.every((t) => providerOf(t) === service);
-
 /** Removes one service from the player, before it is signed out: its track if
- *  it is what plays, and its tracks everywhere they wait. What another service
- *  plays, or has queued, is left as it is. */
+ *  it is what plays, and its queue. What another service plays, or has queued,
+ *  is left as it is; its queue takes the player if that one is now empty. */
 export async function forgetServicePlayback(
   store: Store,
   service: Provider,
@@ -47,35 +39,11 @@ export async function forgetServicePlayback(
   }
   if (mine(store.get(parkedTrackAtom))) store.set(parkedTrackAtom, null);
 
-  // A list still loading page by page must not go on filling the queue.
-  const filling = store.get(contextSourceAtom);
-  if (
-    filling?.tracks.length
-      ? sourceIsOf(filling, service)
-      : store.get(queueAtom).some(mine)
-  ) {
-    store.set(queueEpochAtom, store.get(queueEpochAtom) + 1);
-  }
-  for (const tracks of [queueAtom, manualQueueAtom, historyAtom]) {
-    if (store.get(tracks).some(mine))
-      store.set(
-        tracks,
-        store.get(tracks).filter((t) => !mine(t)),
-      );
-  }
-  const original = store.get(originalQueueAtom);
-  if (original?.some(mine)) {
-    const left = original.filter((t) => !mine(t));
-    store.set(originalQueueAtom, left.length > 0 ? left : null);
-  }
-  for (const source of [playbackSourceAtom, contextSourceAtom]) {
-    const value = store.get(source);
-    if (sourceIsOf(value, service)) store.set(source, null);
-    else if (value?.tracks.some(mine))
-      store.set(source, {
-        ...value,
-        tracks: value.tracks.filter((t) => !mine(t)),
-      });
+  if (service !== "spotify") {
+    const other = QUEUED_SERVICES.find((s) => s !== service)!;
+    if (store.get(playerServiceAtom) === service && isWaiting(store, other))
+      bringQueue(store, other);
+    emptyQueue(store, service);
   }
 
   if (playing) {
