@@ -116,7 +116,7 @@ pub fn greet(name: &str) -> String {
 
 #[tauri::command]
 pub async fn load_saved_auth(state: State<'_, AppState>) -> Result<Option<AuthTokens>, SoneError> {
-    log::debug!("[load_saved_auth]: path={:?}", state.settings_path);
+    log::debug!("[load_saved_auth]");
     if let Some(settings) = state.load_settings() {
         log::debug!(
             "[load_saved_auth]: auth_tokens present: {}, has_credentials: {}",

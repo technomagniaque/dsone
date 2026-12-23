@@ -22,6 +22,7 @@ import {
 } from "../atoms/playlists";
 import {
   favoriteTrackIdsAtom,
+  favoriteVideoIdsAtom,
   favoriteAlbumIdsAtom,
   favoritePlaylistUuidsAtom,
   followedArtistIdsAtom,
@@ -59,6 +60,7 @@ export function useAuth() {
   const setCurrentUserAvatar = useSetAtom(currentUserAvatarAtom);
   const setUserPlaylists = useSetAtom(userPlaylistsAtom);
   const setFavoriteTrackIds = useSetAtom(favoriteTrackIdsAtom);
+  const setFavoriteVideoIds = useSetAtom(favoriteVideoIdsAtom);
   const setFavoriteAlbumIds = useSetAtom(favoriteAlbumIdsAtom);
   const setFavoritePlaylistUuids = useSetAtom(favoritePlaylistUuidsAtom);
   const setFollowedArtistIds = useSetAtom(followedArtistIdsAtom);
@@ -235,6 +237,7 @@ export function useAuth() {
       setCurrentUserAvatar(null);
       // Favorites (all kinds) + optimistic overlays
       setFavoriteTrackIds(new Set());
+      setFavoriteVideoIds(new Set());
       setFavoriteAlbumIds(new Set());
       setFavoritePlaylistUuids(new Set());
       setFollowedArtistIds(new Set());
@@ -266,6 +269,7 @@ export function useAuth() {
     setCurrentUserAvatar,
     setUserPlaylists,
     setFavoriteTrackIds,
+    setFavoriteVideoIds,
     setFavoriteAlbumIds,
     setFavoritePlaylistUuids,
     setFollowedArtistIds,

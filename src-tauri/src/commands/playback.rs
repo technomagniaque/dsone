@@ -232,10 +232,10 @@ pub async fn play_tidal_track(
         .map_err(SoneError::Audio)?;
 
     // Save last played track
-    if let Some(mut settings) = state.load_settings() {
-        settings.last_track_id = Some(track_id);
-        state.save_settings(&settings).ok();
-    }
+    state
+        .storage
+        .update_readable_settings(|s| s.last_track_id = Some(track_id))
+        .ok();
 
     Ok(stream_info)
 }
@@ -376,10 +376,10 @@ pub fn set_volume(state: State<'_, AppState>, level: f32) -> Result<(), SoneErro
     tauri::async_runtime::spawn(async move { spotify.volume_changed(percent).await });
 
     // Save volume to settings
-    if let Some(mut settings) = state.load_settings() {
-        settings.volume = level;
-        state.save_settings(&settings).ok();
-    }
+    state
+        .storage
+        .update_readable_settings(|s| s.volume = level)
+        .ok();
 
     Ok(())
 }
@@ -441,13 +441,12 @@ pub fn save_playback_queue(
     state: State<'_, AppState>,
     snapshot_json: String,
 ) -> Result<(), SoneError> {
-    state.write_state_file("queue.json", &snapshot_json)?;
-    Ok(())
+    state.storage.write_queue(&snapshot_json)
 }
 
 #[tauri::command(rename_all = "camelCase")]
 pub fn load_playback_queue(state: State<'_, AppState>) -> Result<Option<String>, SoneError> {
-    Ok(state.read_state_file("queue.json"))
+    Ok(state.storage.read_queue())
 }
 
 // ---- MPRIS metadata/status commands ----

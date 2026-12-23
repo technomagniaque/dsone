@@ -1174,7 +1174,9 @@ export function usePlaybackActions() {
         while (store.get(queueAtom).length > 0) {
           const queueNow = store.get(queueAtom);
           const [nextTrack, ...rest] = queueNow;
-          const isAutoplay = autoplayIdsRef.current.has(nextTrack.id);
+          // Autoplay only ever adds TIDAL tracks.
+          const isAutoplay =
+            isTidal(nextTrack) && autoplayIdsRef.current.has(nextTrack.id);
 
           if (isContentBlocked(nextTrack, readContentPrefs(store))) {
             autoplayIdsRef.current.delete(nextTrack.id);
