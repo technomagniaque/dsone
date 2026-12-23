@@ -9,7 +9,6 @@ pub mod queue_sync;
 pub mod stream_server;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,6 +16,7 @@ use serde_json::{json, Value};
 
 use crate::crypto::Crypto;
 use crate::proxy_http::ProxiedHttp;
+use crate::storage::SessionFile;
 use crate::SoneError;
 use api::{GwError, Http, MediaAnswer};
 use models::{
@@ -244,7 +244,7 @@ pub struct DeezerClient {
     quality: Mutex<Quality>,
     streams: Mutex<HashMap<u64, ResolvedStream>>,
     server: tokio::sync::OnceCell<stream_server::ServerHandle>,
-    session_path: PathBuf,
+    session_file: SessionFile,
     /// `None` only in tests, which must not touch the OS keyring.
     crypto: Option<Arc<Crypto>>,
 }
@@ -253,7 +253,7 @@ impl DeezerClient {
     pub fn new(
         http: ProxiedHttp,
         crypto: Arc<Crypto>,
-        session_path: PathBuf,
+        session_file: SessionFile,
         quality: &str,
     ) -> Self {
         Self {
@@ -263,7 +263,7 @@ impl DeezerClient {
             quality: Mutex::new(Quality::parse(quality).unwrap_or(Quality::Flac)),
             streams: Mutex::new(HashMap::new()),
             server: tokio::sync::OnceCell::new(),
-            session_path,
+            session_file,
             crypto: Some(crypto),
         }
     }
@@ -277,7 +277,11 @@ impl DeezerClient {
             quality: Mutex::new(Quality::Flac),
             streams: Mutex::new(HashMap::new()),
             server: tokio::sync::OnceCell::new(),
-            session_path: PathBuf::from("/nonexistent/deezer_session.bin"),
+            session_file: SessionFile {
+                path: std::path::PathBuf::from("/nonexistent/deezer_session.bin"),
+                old: None,
+                write_old: false,
+            },
             crypto: None,
         }
     }
@@ -427,28 +431,18 @@ impl DeezerClient {
         };
         let plain = serde_json::to_vec(&json!({ "arl": arl }))?;
         let enc = crypto.encrypt(&plain)?;
-        // Created 0600 from the first byte (no window with the umask's
-        // mode), and tightened if an older file had wider permissions.
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+        if let (Some(old), true) = (&self.session_file.old, self.session_file.write_old) {
+            crate::settings_file::write_private(old, &enc)?;
         }
-        let mut f = opts.open(&self.session_path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        if let Some(dir) = self.session_file.path.parent() {
+            std::fs::create_dir_all(dir)?;
         }
-        std::io::Write::write_all(&mut f, &enc)?;
-        f.sync_all()?;
+        crate::settings_file::write_private(&self.session_file.path, &enc)?;
         Ok(())
     }
 
     fn load_arl(&self) -> Option<String> {
-        let data = match std::fs::read(&self.session_path) {
+        let data = match std::fs::read(&self.session_file.path) {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
             Err(e) => {
@@ -480,9 +474,13 @@ impl DeezerClient {
     }
 
     fn forget_arl(&self) {
-        if let Err(e) = std::fs::remove_file(&self.session_path) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("[deezer] could not remove stored session: {e}");
+        // The old place first, as when signing in: after a crash in between, it
+        // is the one that tells what was asked last.
+        for path in self.session_file.old.iter().chain([&self.session_file.path]) {
+            if let Err(e) = std::fs::remove_file(path) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("[deezer] could not remove stored session: {e}");
+                }
             }
         }
     }
@@ -1586,6 +1584,43 @@ fn gw_failure(method: &str, e: GwError) -> SoneError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Signing in writes the old place only when older versions are to stay
+    /// signed in; signing out clears both either way.
+    #[test]
+    fn the_session_is_kept_where_asked_and_forgotten_everywhere() {
+        for write_old in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let old = dir.path().join("deezer_session.bin");
+            let http = crate::proxy_http::ProxiedHttp::from_settings(
+                &Default::default(),
+                &crate::proxy::HostCaps {
+                    has_dashdemux: true,
+                    has_curlhttpsrc: true,
+                    gst_version: (1, 26, 0),
+                },
+            );
+            let client = DeezerClient::new(
+                http,
+                Arc::new(Crypto::for_test()),
+                SessionFile {
+                    path: dir.path().join("services/deezer/session.bin"),
+                    old: Some(old.clone()),
+                    write_old,
+                },
+                "FLAC",
+            );
+            assert!(!client.has_account());
+            client.persist_arl("my-arl").unwrap();
+            assert_eq!(client.load_arl().as_deref(), Some("my-arl"));
+            assert_eq!(old.exists(), write_old);
+
+            std::fs::write(&old, b"left by an older version").unwrap();
+            client.logout();
+            assert!(!client.has_account());
+            assert!(!old.exists());
+        }
+    }
 
     #[test]
     fn deezer_quality_cascade_starts_at_setting() {

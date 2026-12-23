@@ -81,7 +81,10 @@ pub async fn mcp_set_enabled(
     }
     // Persist only after the server matches — a failed enable must not
     // stick across launches.
-    state.save_settings(&settings)?;
+    state.storage.update_settings(|s| {
+        s.mcp_enabled = enabled;
+        s.mcp_token = settings.mcp_token;
+    })?;
 
     mcp_get_connection_info(state).await
 }
@@ -126,7 +129,9 @@ pub async fn mcp_regenerate_token(
             }
         }
     }
-    state.save_settings(&settings)?;
+    state
+        .storage
+        .update_settings(|s| s.mcp_token = settings.mcp_token)?;
 
     mcp_get_connection_info(state).await
 }

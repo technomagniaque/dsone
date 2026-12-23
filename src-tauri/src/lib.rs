@@ -18,6 +18,7 @@ mod rate_gate;
 mod scrobble;
 mod settings_file;
 mod signal_path;
+mod storage;
 mod spotify;
 mod pipeline_probe;
 mod theme_config;
@@ -39,7 +40,7 @@ use cache::DiskCache;
 use crypto::Crypto;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -251,8 +252,7 @@ pub struct AppState {
     /// installed mid-session becomes visible, which is why those refusals say
     /// to restart. Read it through `host_caps()`.
     pub host_caps: std::sync::Mutex<crate::proxy::HostCaps>,
-    pub settings_path: PathBuf,
-    pub cache_dir: PathBuf,
+    pub storage: Arc<storage::Storage>,
     pub disk_cache: DiskCache,
     pub crypto: Arc<Crypto>,
     pub minimize_to_tray: AtomicBool,
@@ -312,8 +312,8 @@ pub fn now_secs() -> u64 {
 /// refresh, including the automatic one after a 401 — without it the stored
 /// access token stays stale and each launch burns a 401 before the first
 /// request succeeds.
-fn persist_auth_tokens(path: &Path, crypto: &Crypto, tokens: &AuthTokens) {
-    let saved = settings_file::update(path, crypto, |s| s.auth_tokens = Some(tokens.clone()));
+fn persist_auth_tokens(storage: &storage::Storage, tokens: &AuthTokens) {
+    let saved = storage.update_settings(|s| s.auth_tokens = Some(tokens.clone()));
     if let Err(e) = saved {
         log::warn!("Failed to persist refreshed auth tokens: {e}");
     }
@@ -326,7 +326,6 @@ impl AppState {
         config_dir.push("dsone");
         fs::create_dir_all(&config_dir).ok();
 
-        let settings_path = config_dir.join("settings.json");
         let cache_dir = config_dir.join("cache");
         fs::create_dir_all(&cache_dir).ok();
 
@@ -341,8 +340,15 @@ impl AppState {
 
         let disk_cache = DiskCache::new(&cache_dir, crypto.clone());
 
+        // Before anything reads a setting or a session.
+        let storage = Arc::new(storage::Storage::open(
+            &config_dir,
+            Arc::clone(&crypto),
+            storage::SEPARATE_STORAGE,
+        ));
+
         // Load preferences from saved settings (decrypt if needed)
-        let mut saved = settings_file::read(&settings_path, &crypto).unwrap_or_else(|e| {
+        let mut saved = storage.read_settings().unwrap_or_else(|e| {
             log::error!("Failed to read the settings, starting with defaults: {e}");
             None
         });
@@ -356,7 +362,11 @@ impl AppState {
                 log::info!("[migration] custom-titlebar v1: flipping decorations to false");
                 s.decorations = false;
                 s.titlebar_migration_v1 = true;
-                if let Err(e) = settings_file::write(&settings_path, &crypto, s) {
+                let saved = storage.update_readable_settings(|saved| {
+                    saved.decorations = false;
+                    saved.titlebar_migration_v1 = true;
+                });
+                if let Err(e) = saved {
                     log::warn!("[migration] failed to persist titlebar_migration_v1: {e}");
                 }
             }
@@ -373,25 +383,14 @@ impl AppState {
                     "[migration] proxy was enabled with no host or port; disabling it \
                      so the app is not blocked by settings a previous version accepted"
                 );
-                if let Err(e) = settings_file::write(&settings_path, &crypto, s) {
+                let proxy = s.proxy.clone();
+                if let Err(e) = storage.update_readable_settings(|saved| saved.proxy = proxy) {
                     log::warn!("[migration] failed to persist the proxy migration: {e}");
                 }
             }
         }
 
-        // Eager migration: if settings exist but aren't encrypted, re-save encrypted
-        if settings_path.exists() {
-            if let Ok(raw) = fs::read(&settings_path) {
-                if !crypto::is_encrypted(&raw) {
-                    if let Some(ref settings) = saved {
-                        match settings_file::write(&settings_path, &crypto, settings) {
-                            Ok(()) => log::info!("Migrated settings.json to encrypted format"),
-                            Err(e) => log::warn!("Failed to migrate settings to encrypted: {e}"),
-                        }
-                    }
-                }
-            }
-        }
+        storage.encrypt_settings();
 
         let minimize_to_tray = saved.as_ref().map(|s| s.minimize_to_tray).unwrap_or(false);
         let decorations = saved.as_ref().map(|s| s.decorations).unwrap_or(false);
@@ -482,17 +481,16 @@ impl AppState {
 
         let mut tidal_client = TidalClient::new(proxied_http.clone());
         tidal_client.set_token_persist({
-            let settings_path = settings_path.clone();
-            let crypto = Arc::clone(&crypto);
+            let storage = Arc::clone(&storage);
             Arc::new(move |tokens: &AuthTokens| {
-                persist_auth_tokens(&settings_path, &crypto, tokens);
+                persist_auth_tokens(&storage, tokens);
             })
         });
 
         let deezer = Arc::new(deezer::DeezerClient::new(
             proxied_http.clone(),
             Arc::clone(&crypto),
-            config_dir.join("deezer_session.bin"),
+            storage.deezer_session(),
             &saved
                 .as_ref()
                 .map(|s| s.deezer_quality.clone())
@@ -523,8 +521,7 @@ impl AppState {
             tidal_client: Mutex::new(tidal_client),
             proxied_http,
             host_caps: std::sync::Mutex::new(host_caps),
-            settings_path,
-            cache_dir,
+            storage,
             disk_cache,
             crypto,
             minimize_to_tray: AtomicBool::new(minimize_to_tray),
@@ -588,49 +585,14 @@ impl AppState {
     }
 
     pub fn load_settings(&self) -> Option<Settings> {
-        settings_file::read(&self.settings_path, &self.crypto).unwrap_or_else(|e| {
+        self.storage.read_settings().unwrap_or_else(|e| {
             log::error!("Failed to read the settings: {e}");
             None
         })
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<(), SoneError> {
-        settings_file::write(&self.settings_path, &self.crypto, settings)
-    }
-
-    // ---- Persistent state (not cache — survives restarts) ----
-
-    pub fn read_state_file(&self, name: &str) -> Option<String> {
-        let path = self.cache_dir.join(name);
-        let data = match fs::read(&path) {
-            Ok(d) => d,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                log::warn!("Failed to read state file {name}: {e}");
-                return None;
-            }
-        };
-        let plain = match self.crypto.decrypt(&data) {
-            Ok(p) => p,
-            Err(e) => {
-                log::warn!("Failed to decrypt state file {name}: {e}");
-                return None;
-            }
-        };
-        match String::from_utf8(plain) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                log::warn!("State file {name} contains invalid UTF-8: {e}");
-                None
-            }
-        }
-    }
-
-    pub fn write_state_file(&self, name: &str, content: &str) -> Result<(), SoneError> {
-        let path = self.cache_dir.join(name);
-        let encrypted = self.crypto.encrypt(content.as_bytes())?;
-        fs::write(&path, encrypted)?;
-        Ok(())
+        self.storage.write_settings(settings)
     }
 }
 
