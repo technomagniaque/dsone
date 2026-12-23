@@ -110,10 +110,7 @@ impl Shared {
     }
 
     fn clear(&self) {
-        self.queue
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clear();
+        self.queue.lock().unwrap_or_else(|p| p.into_inner()).clear();
     }
 
     fn wants_cycle(&self) -> bool {
@@ -515,9 +512,10 @@ mod tests {
 
     #[test]
     fn every_24_bit_value_survives_the_conversion() {
-        for v in (-8_388_608i32..=8_388_607).step_by(97).chain([
-            -8_388_608, -8_388_607, -1, 0, 1, 8_388_606, 8_388_607,
-        ]) {
+        for v in (-8_388_608i32..=8_388_607)
+            .step_by(97)
+            .chain([-8_388_608, -8_388_607, -1, 0, 1, 8_388_606, 8_388_607])
+        {
             assert_eq!(to_s24(v as f32 / 8_388_608.0), (v, true));
         }
     }

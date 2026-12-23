@@ -347,7 +347,10 @@ mod tests {
         assert_eq!(i.artists.len(), 2);
         assert_eq!(i.album.unwrap().name, "Album");
         assert!(i.explicit);
-        assert_eq!((p.quality.tier.as_str(), p.quality.bit_depth), ("lossless", Some(24)));
+        assert_eq!(
+            (p.quality.tier.as_str(), p.quality.bit_depth),
+            ("lossless", Some(24))
+        );
         assert!(p.shuffle && p.repeat == "context");
         // The same snapshot again changes neither the track nor the volume.
         let c = p.apply(&state("playing"));
@@ -421,8 +424,12 @@ mod tests {
 
     #[test]
     fn commands_have_the_documented_shape() {
-        let v: Value = serde_json::from_str(&command("seek", json!({"position_ms": 30000}))).unwrap();
-        assert_eq!(v, json!({"type":"command","command":"seek","position_ms":30000}));
+        let v: Value =
+            serde_json::from_str(&command("seek", json!({"position_ms": 30000}))).unwrap();
+        assert_eq!(
+            v,
+            json!({"type":"command","command":"seek","position_ms":30000})
+        );
     }
 
     #[test]
