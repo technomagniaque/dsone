@@ -39,6 +39,8 @@ const QUANTUM: usize = 1024;
 const RESERVE: usize = 4 * QUANTUM * FRAME_OUT;
 /// Kernel send buffer, for the same reason. Linux doubles the value.
 const SEND_BUFFER: libc::c_int = 16 * 1024;
+/// A cycle that has not come back after this long never will.
+const LOST_CYCLE: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Shared {
@@ -113,9 +115,13 @@ impl Shared {
         self.queue.lock().unwrap_or_else(|p| p.into_inner()).clear();
     }
 
-    fn wants_cycle(&self) -> bool {
+    /// `since_last`: time since the last cycle was triggered. A cycle whose
+    /// source paused or left halfway never reaches `process`; waiting for it
+    /// would silence the card for good.
+    fn wants_cycle(&self, since_last: Option<Duration>) -> bool {
+        let pending = self.in_cycle.load(SeqCst) && since_last.is_some_and(|t| t < LOST_CYCLE);
         self.reading.load(SeqCst)
-            && !self.in_cycle.load(SeqCst)
+            && !pending
             && self.queue.lock().unwrap_or_else(|p| p.into_inner()).len()
                 <= RESERVE - QUANTUM * FRAME_OUT
     }
@@ -390,8 +396,10 @@ fn run_graph(
         })
         .state_changed({
             let ready = ready.clone();
-            move |_, _, old, new| {
+            move |_, shared, old, new| {
                 log::debug!("[spotify] bridge {old:?} -> {new:?}");
+                // The graph dropped whatever cycle was under way.
+                shared.in_cycle.store(false, SeqCst);
                 match new {
                     pw::stream::StreamState::Paused | pw::stream::StreamState::Streaming => {
                         let _ = ready.send(Ok(()));
@@ -460,8 +468,9 @@ fn run_graph(
             // Catch up at twice the normal speed at most, so the source always
             // has time to prepare the next block.
             let half_cycle = Duration::from_micros(QUANTUM as u64 * 500_000 / RATE as u64);
-            let early = last.get().is_some_and(|t| t.elapsed() < half_cycle);
-            if early || !stream.is_driving() || !shared.wants_cycle() {
+            let since_last = last.get().map(|t| t.elapsed());
+            let early = since_last.is_some_and(|t| t < half_cycle);
+            if early || !stream.is_driving() || !shared.wants_cycle(since_last) {
                 return;
             }
             last.set(Some(Instant::now()));
@@ -558,11 +567,20 @@ mod tests {
     #[test]
     fn a_cycle_waits_for_a_reader_and_for_room() {
         let s = Shared::default();
-        assert!(!s.wants_cycle());
+        assert!(!s.wants_cycle(None));
         s.reading.store(true, SeqCst);
-        assert!(s.wants_cycle());
+        assert!(s.wants_cycle(None));
         s.push(&f32_frames(&vec![0.0; 4 * QUANTUM * 2]));
-        assert!(!s.wants_cycle());
+        assert!(!s.wants_cycle(None));
+    }
+
+    #[test]
+    fn a_cycle_that_never_comes_back_does_not_stop_the_card() {
+        let s = Shared::default();
+        s.reading.store(true, SeqCst);
+        s.in_cycle.store(true, SeqCst);
+        assert!(!s.wants_cycle(Some(Duration::from_millis(20))));
+        assert!(s.wants_cycle(Some(LOST_CYCLE)));
     }
 
     fn get(addr: std::net::SocketAddr, path: &str) -> TcpStream {
