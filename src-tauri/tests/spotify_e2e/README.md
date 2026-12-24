@@ -11,7 +11,8 @@ Soloist, or a real DAC, behaves.
 
 ```sh
 docker build -t dsone-e2e src-tauri/tests/spotify_e2e
-# in the container, with a release build of dsone at $BIN
+# in the container, with dsone at $BIN, built by
+# `pnpm tauri build --no-bundle --features spotify`
 # (TAURI_AUTOMATION is set by the bench):
 python3 src-tauri/tests/spotify_e2e/measure.py $BIN /tmp/a --minutes 10 --track-seconds 95 --buffers=
 python3 src-tauri/tests/spotify_e2e/measure.py $BIN /tmp/b --minutes 0 --skip-ms 300
