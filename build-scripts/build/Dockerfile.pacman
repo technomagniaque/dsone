@@ -53,6 +53,10 @@ RUN useradd -m builder \
     && mkdir -p /pkgbuild /output \
     && cp build-scripts/build/PKGBUILD /pkgbuild/ \
     && cp /build/dsone.deb /pkgbuild/ \
+    && case "$FEATURES" in *spotify*) \
+        sed -i -e "s/^depends=(/&'libpipewire'/" \
+            -e "s/^optdepends=(/&'wireplumber: Spotify, played through PipeWire'/" \
+            /pkgbuild/PKGBUILD ;; esac \
     && chown -R builder:builder /pkgbuild /output
 
 USER builder

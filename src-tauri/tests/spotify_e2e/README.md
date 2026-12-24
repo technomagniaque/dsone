@@ -23,7 +23,8 @@ python3 src-tauri/tests/spotify_e2e/scenarios.py $BIN /tmp/d
 The folder must not exist yet. `scenarios.py` plays a fake TIDAL: run the
 container with `--network none --shm-size 1g` and
 `--add-host NAME.tidal.com:127.0.0.1` for `api`, `auth` and `openapi`. `screens.py` also needs `api.spotify.com` and
-`accounts.spotify.com`.
+`accounts.spotify.com`; it also checks that a playlist starts at a chosen
+track.
 
 | File | Role |
 | --- | --- |
