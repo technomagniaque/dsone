@@ -35,7 +35,7 @@ function Header({ entry }: { entry: CatalogEntry }) {
   ].filter(Boolean);
   return (
     <header className="flex items-end gap-6 mb-8">
-      <Cover entry={entry} className="w-48 h-48 shrink-0 rounded" />
+      <Cover entry={entry} className="w-48 h-48 shrink-0 rounded-lg" />
       <div className="min-w-0 flex flex-col gap-2">
         <p className="text-[12px] text-th-text-muted capitalize">
           {entry.kind} on Spotify
@@ -90,6 +90,7 @@ function CollectionDetail({ kind, id }: { kind: CollectionKind; id: string }) {
         <EntryList
           first={data.tracks}
           empty="Nothing in here yet."
+          within={data.entry.uri}
           loadMore={(cursor) => catalogTracks(kind, id, cursor)}
         />
       ) : (

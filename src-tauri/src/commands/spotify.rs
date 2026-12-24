@@ -137,10 +137,23 @@ pub async fn spotify_start(state: State<'_, AppState>) -> Result<(), SoneError> 
     state.spotify.start().await.map_err(failed)
 }
 
-/// Plays a Spotify link or URI: track, album, playlist, episode.
+/// Plays a Spotify link or URI: track, album, playlist, episode. With
+/// `context`, that album or playlist from this track on; the answer, if any,
+/// says why only the track plays.
 #[tauri::command]
-pub async fn spotify_play(state: State<'_, AppState>, uri: String) -> Result<(), SoneError> {
-    state.spotify.play(&uri).await.map_err(failed)
+pub async fn spotify_play(
+    state: State<'_, AppState>,
+    uri: String,
+    context: Option<String>,
+) -> Result<Option<String>, SoneError> {
+    let done = match context {
+        Some(context) => {
+            let api = &state.spotify_catalog;
+            state.spotify.play_within(api, &uri, &context).await
+        }
+        None => state.spotify.play(&uri).await.map(|()| None),
+    };
+    done.map_err(failed)
 }
 
 /// Continues Spotify where it was, taking over from TIDAL or Deezer.

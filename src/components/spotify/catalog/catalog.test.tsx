@@ -8,6 +8,7 @@ import {
 import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogEntry, CatalogPage } from "../../../api/spotifyCatalog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { currentViewAtom } from "../../../atoms/navigation";
 import { EMPTY_SPOTIFY_STATE, spotifyStateAtom } from "../../../atoms/spotify";
 import { ToastProvider } from "../../../contexts/ToastContext";
@@ -231,7 +232,7 @@ describe("a page of the catalogue", () => {
     fireEvent.click(screen.getByLabelText("Play One"));
     expect(sent("spotify_play")).toEqual([
       { uri: "spotify:album:LP" },
-      { uri: "spotify:track:One" },
+      { uri: "spotify:track:One", context: "spotify:album:LP" },
     ]);
     expect(screen.getByLabelText<HTMLButtonElement>("Play Gone").disabled).toBe(
       true,
@@ -243,9 +244,34 @@ describe("a page of the catalogue", () => {
     expect(sent("spotify_catalog_set_saved")).toEqual([
       { uri: "spotify:track:One", saved: true },
     ]);
+    await screen.findByText("Added to Liked Songs");
   });
 
-  it("undoes a heart Spotify refused", async () => {
+  it("says why when only the track can play", async () => {
+    answers.spotify_catalog_collection = () => ({
+      entry: entry("playlist", "Mix"),
+      tracks: page([entry("track", "One")]),
+    });
+    answers.spotify_play = () => "Spotify said no";
+    show({ type: "spotify", page: { kind: "playlist", id: ID } });
+    fireEvent.click(await screen.findByLabelText("Play One"));
+    await screen.findByText("Playing this track only. Spotify said no");
+  });
+
+  it("leads back to Spotify in the words it allows", async () => {
+    answers.spotify_catalog_collection = () => ({
+      entry: entry("album", "LP"),
+      tracks: page([entry("track", "One")]),
+    });
+    show(album);
+    fireEvent.click(await screen.findByText("Listen on Spotify"));
+    expect(openUrl).toHaveBeenCalledWith(
+      `https://open.spotify.com/album/${ID}`,
+    );
+    screen.getByLabelText("Listen on Spotify: One");
+  });
+
+  it("undoes a " + " Spotify refused", async () => {
     answers.spotify_catalog_collection = () => ({
       entry: entry("album", "LP"),
       tracks: page([]),
