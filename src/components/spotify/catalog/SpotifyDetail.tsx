@@ -37,7 +37,7 @@ function Header({ entry }: { entry: CatalogEntry }) {
     <header className="flex items-end gap-6 mb-8">
       <Cover entry={entry} className="w-48 h-48 shrink-0 rounded-lg" />
       <div className="min-w-0 flex flex-col gap-2">
-        <p className="text-[12px] text-th-text-muted capitalize">
+        <p className="text-[12px] text-th-text-muted first-letter:uppercase">
           {entry.kind} on Spotify
         </p>
         <h1 className="text-[28px] font-extrabold text-th-text-primary">
