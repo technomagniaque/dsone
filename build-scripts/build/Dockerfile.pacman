@@ -37,11 +37,13 @@ RUN npm install -g pnpm@11.1.3 && pnpm install --frozen-lockfile
 
 # ── Layer 5: Build deb (Tauri doesn't support --bundles pacman) ──────────────
 COPY . .
+# Never publish a package built with FEATURES=spotify (see Cargo.toml).
+ARG FEATURES=
 RUN --mount=type=cache,id=sone-pacman-registry,target=/root/.cargo/registry \
     --mount=type=cache,id=sone-pacman-git,target=/root/.cargo/git \
     --mount=type=cache,id=sone-pacman-target,target=/app/src-tauri/target \
     rm -f src-tauri/target/release/bundle/deb/dsone_*.deb \
-    && pnpm tauri build --bundles deb \
+    && pnpm tauri build ${FEATURES:+--features "$FEATURES"} --bundles deb \
     && mkdir -p /build \
     && cp src-tauri/target/release/bundle/deb/dsone_*.deb /build/dsone.deb
 

@@ -156,6 +156,24 @@ def soloist_dies(bench, card):
     return error
 
 
+def start_after_giving_up(bench, card):
+    """Soloist cannot start for so long that dsone gives up. Started again by the
+    user, it is looked after as before."""
+    binary = bench.soloist_dir / "bin/soloist"
+    aside = binary.with_name("aside")
+    binary.rename(aside)
+    os.kill(int((bench.soloist_dir / "soloist/soloist.pid").read_text()), signal.SIGKILL)
+    time.sleep(135)  # The seven tries take 128 s.
+    aside.rename(binary)
+    time.sleep(3)
+    assert not bench.spotify()["playback"]["loggedIn"]
+    bench.call("spotify_start")
+    back(bench, 20)
+    os.kill(int((bench.soloist_dir / "soloist/soloist.pid").read_text()), signal.SIGKILL)
+    wait_for("the message", lambda: bench.spotify()["error"], 10)
+    back(bench, 20)
+
+
 def pipewire_restarts(bench, card):
     """PipeWire goes away and comes back while Spotify plays."""
     play_spotify(bench, card, 8)
@@ -198,7 +216,7 @@ def card_taken(bench, card):
 
 
 ALL = [handover, phone_takes_over, long_pause, resume_other_queue, soloist_dies,
-       pipewire_restarts, card_taken]
+       start_after_giving_up, pipewire_restarts, card_taken]
 
 
 def main():
