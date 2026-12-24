@@ -20,7 +20,6 @@ depends=(
     'gst-plugins-bad'
     'gst-libav'
     'gst-plugin-pipewire'
-    'libpipewire'
     'libsecret'
     'alsa-lib'
     'librsvg'
@@ -28,7 +27,6 @@ depends=(
     'libpulse'
 )
 optdepends=(
-    'wireplumber: Spotify, played through PipeWire'
     'pipewire-pulse: PulseAudio compatibility for normal (non-exclusive) output'
 )
 

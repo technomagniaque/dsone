@@ -101,9 +101,11 @@ export function useCatalogActions() {
   const { showToast } = useToast();
   const { navigateTo } = useNavigation();
 
-  const play = (entry: Pick<CatalogEntry, "uri">) =>
-    void spotifyPlay(entry.uri).catch((e) =>
-      showToast(safeErrorMessage(e, FALLBACK), "error"),
+  /** `from`: the album or playlist it is shown in, played from there on. */
+  const play = (entry: Pick<CatalogEntry, "uri">, from?: string) =>
+    void spotifyPlay(entry.uri, from).then(
+      (why) => why && showToast(`Playing this track only. ${why}`, "info"),
+      (e) => showToast(safeErrorMessage(e, FALLBACK), "error"),
     );
 
   const open = (kind: string, id: string) => {
@@ -157,6 +159,10 @@ export function useSaved(entries: CatalogEntry[], known = false) {
     setSaved((prev) => ({ ...prev, [uri]: !before }));
     try {
       await catalogSetSaved(uri, !before);
+      // The words Spotify asks for.
+      if (uri.startsWith("spotify:track:")) {
+        showToast(`${before ? "Removed from" : "Added to"} Liked Songs`);
+      }
     } catch (e) {
       setSaved((prev) => ({ ...prev, [uri]: before }));
       showToast(explain(e), "error");

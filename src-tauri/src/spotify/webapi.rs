@@ -7,7 +7,7 @@
 mod login;
 pub mod model;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,10 +25,12 @@ use crate::proxy_http::ProxiedHttp;
 use login::{encode, Login};
 use model::{entry, page, Collection, Page};
 
-/// Read the library and playlists; save and follow. Nothing about playback:
-/// that is Soloist's.
+/// Read the library and playlists; save and follow. Playback is Soloist's, but
+/// for one thing it has no command for: starting an album or a playlist at a
+/// chosen track.
 const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read \
-                      user-library-modify user-follow-read user-follow-modify";
+                      user-library-modify user-follow-read user-follow-modify \
+                      user-read-playback-state user-modify-playback-state";
 const LOGIN_TIME: Duration = Duration::from_secs(300);
 const REQUEST_TIME: Duration = Duration::from_secs(20);
 /// Longest `Retry-After` worth making the user wait for.
@@ -73,6 +75,11 @@ pub enum Error {
     Unreadable,
     #[error("This is not a Spotify item")]
     Invalid,
+    #[error("Spotify {0}")]
+    Device(&'static str),
+    /// Connected before dsone asked for the permission to start playback.
+    #[error("Disconnect your Spotify library and connect it again to allow this")]
+    Permission,
     #[error("The Spotify connection could not be saved: {0}")]
     Storage(String),
 }
@@ -104,6 +111,8 @@ impl Serialize for Error {
             Self::Network(_) => "Network",
             Self::Unreadable => "Unreadable",
             Self::Invalid => "Invalid",
+            Self::Device(_) => "Device",
+            Self::Permission => "Permission",
             Self::Storage(_) => "Storage",
         };
         let mut out = s.serialize_struct("Error", 2)?;
@@ -119,6 +128,9 @@ struct Tokens {
     refresh: String,
     /// Unix time, in seconds.
     expires: u64,
+    /// What the user allowed. Empty when an earlier dsone stored it.
+    #[serde(default)]
+    scope: String,
 }
 
 // By hand: a derived one would print the tokens.
@@ -142,6 +154,7 @@ struct TokenAnswer {
     access_token: String,
     expires_in: u64,
     refresh_token: Option<String>,
+    scope: Option<String>,
 }
 
 /// What the interface shows about the connection.
@@ -383,6 +396,8 @@ impl WebApi {
             access: answer.access_token,
             refresh: answer.refresh_token.ok_or(Error::Unreadable)?,
             expires: now() + answer.expires_in,
+            // Left out when it is what was asked for.
+            scope: answer.scope.unwrap_or_else(|| SCOPES.into()),
         })
     }
 
@@ -454,6 +469,7 @@ impl WebApi {
                         // Only sent when it changes.
                         refresh: a.refresh_token.unwrap_or_else(|| tokens.refresh.clone()),
                         expires: now() + a.expires_in,
+                        scope: a.scope.unwrap_or_else(|| tokens.scope.clone()),
                     }),
                 };
                 // It works until dsone closes: say so in the log and go on.
@@ -507,7 +523,12 @@ impl WebApi {
     }
 
     /// `path` starts with `/` and is already encoded. An empty answer is `Null`.
-    async fn request(&self, method: Method, path: &str) -> Result<Value, Error> {
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, Error> {
         let group = group(path.split('?').next().unwrap_or_default());
         let mut rejected: Option<String> = None;
         let mut waited = false;
@@ -519,7 +540,9 @@ impl WebApi {
                 .request(method.clone(), format!("{}{path}", self.endpoints.api))
                 .bearer_auth(&token)
                 .timeout(REQUEST_TIME);
-            if method != Method::GET {
+            if let Some(body) = body {
+                request = request.json(body);
+            } else if method != Method::GET {
                 // No body, and servers refuse a PUT that does not say so.
                 request = request.header("Content-Length", "0");
             }
@@ -576,7 +599,7 @@ impl WebApi {
             }
             i.epoch
         };
-        let v = self.request(Method::GET, path).await?;
+        let v = self.request(Method::GET, path, None).await?;
         let mut i = self.lock();
         if i.epoch == epoch {
             i.cache.retain(|_, (at, _)| at.elapsed() < CACHE_TIME);
@@ -719,11 +742,64 @@ impl WebApi {
     pub async fn set_saved(&self, uri: &str, saved: bool) -> Result<(), Error> {
         let uri = library_uris(&[uri.to_string()])?;
         let method = if saved { Method::PUT } else { Method::DELETE };
-        self.request(method, &format!("/me/library?uris={uri}"))
+        self.request(method, &format!("/me/library?uris={uri}"), None)
             .await?;
         let mut i = self.lock();
         i.epoch += 1;
         i.cache.retain(|path, _| !path.starts_with("/me/"));
+        Ok(())
+    }
+}
+
+// ---- Playback ----
+
+impl WebApi {
+    /// Spotify's id of the device called `name`. Never another one: the music
+    /// would start elsewhere in the house.
+    pub async fn device(&self, name: &str) -> Result<String, Error> {
+        let allowed = match &self.lock().saved.tokens {
+            Some(t) => ["user-read-playback-state", "user-modify-playback-state"]
+                .iter()
+                .all(|s| t.scope.split(' ').any(|have| have == *s)),
+            None => return Err(Error::NotConnected),
+        };
+        if !allowed {
+            return Err(Error::Permission);
+        }
+        let v = self
+            .request(Method::GET, "/me/player/devices", None)
+            .await?;
+        let all = v["devices"].as_array().ok_or(Error::Unreadable)?;
+        let named: Vec<_> = all.iter().filter(|d| d["name"] == name).collect();
+        let device = match named[..] {
+            [] => return Err(Error::Device("does not list this device yet")),
+            [only] => only,
+            _ => named
+                .into_iter()
+                .find(|d| d["is_active"] == true)
+                .ok_or(Error::Device("lists several devices with this name"))?,
+        };
+        match device["id"].as_str() {
+            Some(id) if device["is_restricted"] != true => Ok(id.to_string()),
+            _ => Err(Error::Device(
+                "does not let apps start music on this device",
+            )),
+        }
+    }
+
+    /// Plays an album or a playlist from one of its tracks. Spotify Premium
+    /// only, as Soloist is. A track that is there twice starts at the first.
+    pub async fn start_at(&self, device: &str, context: &str, item: &str) -> Result<(), Error> {
+        let is = |uri: &str, kinds: [&str; 2]| {
+            super::playable_uri(uri).as_deref() == Some(uri)
+                && kinds.iter().any(|k| uri.split(':').nth(1) == Some(k))
+        };
+        if !is(context, ["album", "playlist"]) || !is(item, ["track", "episode"]) {
+            return Err(Error::Invalid);
+        }
+        let path = format!("/me/player/play?device_id={}", encode(device));
+        let body = serde_json::json!({ "context_uri": context, "offset": { "uri": item } });
+        self.request(Method::PUT, &path, Some(&body)).await?;
         Ok(())
     }
 }

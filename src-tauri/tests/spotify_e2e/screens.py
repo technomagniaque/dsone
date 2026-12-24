@@ -3,6 +3,7 @@
 
 screens.py BINARY FOLDER"""
 
+import json
 import os
 import sys
 import time
@@ -63,6 +64,26 @@ def answer_the_browser(bench):
     urllib.request.urlopen(back, timeout=10).read()
 
 
+def start_from_a_track(bench, s):
+    """A click in a playlist plays that playlist from there, on this device."""
+    bench.js("[...document.querySelectorAll('body *')].find(e =>"
+             " e.children.length === 0 && e.textContent === 'Test playlist 2').click()")
+    time.sleep(2)
+    s.click("Play Test signal 5", 0)
+    track = "spotify:track:" + "t" * 19 + "005"
+    wait_for("the chosen track", lambda: bench.spotify()["playback"]["item"]["uri"] == track, 10)
+    wait_for("its sound", lambda: bench.spotify()["active"], 10)
+    asked = json.loads((bench.dir / "started.json").read_text())
+    if asked != {"context_uri": "spotify:playlist:" + "p" * 19 + "002", "offset": {"uri": track}}:
+        raise AssertionError(asked)
+    if "this track only" in bench.js("return document.body.innerText"):
+        raise AssertionError("it was not started within the playlist")
+    print("a playlist starts at the chosen track", flush=True)
+    s.shot("playlist-from-a-track")
+    s.click("Go back")
+    s.click("Spotify, ")
+
+
 def main():
     binary, folder = sys.argv[1:]
     bench = Bench(binary, folder, scale=2, env={"FAKE_SIGNED_OUT": "1"})
@@ -121,6 +142,7 @@ def main():
         s.click("Spotify, ")
         time.sleep(1)
         s.shot("page-library-playing")
+        start_from_a_track(bench, s)
         s.click("TIDAL, ")
         s.shot("switcher-tidal-shown-spotify-playing")
     finally:

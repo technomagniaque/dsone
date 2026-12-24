@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAtomValue } from "jotai";
 import { Play } from "lucide-react";
-import { spotifyPlay, spotifyResume } from "../../api/spotify";
+import { spotifyLink, spotifyPlay, spotifyResume } from "../../api/spotify";
 import { currentViewAtom } from "../../atoms/navigation";
 import { spotifyStateAtom } from "../../atoms/spotify";
 import { useToast } from "../../contexts/ToastContext";
@@ -11,6 +11,7 @@ import PageContainer from "../PageContainer";
 import SpotifySetup from "./SpotifySetup";
 import SpotifyQueue from "./SpotifyQueue";
 import SpotifyCatalog from "./catalog/SpotifyCatalog";
+import { SpotifyLink } from "./catalog/parts";
 import SpotifyDetail from "./catalog/SpotifyDetail";
 
 /** Spotify's place in dsone: what plays, what follows, and a box for links. */
@@ -22,7 +23,7 @@ export default function SpotifyPage() {
   const { playback } = state;
   const ready = state.phase === "running" && playback.loggedIn;
 
-  const run = (action: Promise<void>) =>
+  const run = (action: Promise<unknown>) =>
     action.catch((err) =>
       showToast(safeErrorMessage(err, "Spotify did not answer"), "error"),
     );
@@ -72,7 +73,7 @@ export default function SpotifyPage() {
                 <img
                   src={playback.item.cover}
                   alt=""
-                  className="w-40 h-40 rounded-lg object-cover"
+                  className="w-40 h-40 rounded-lg object-contain"
                 />
               )}
               <div className="min-w-0">
@@ -85,6 +86,15 @@ export default function SpotifyPage() {
                 <p className="text-[12.5px] text-th-text-muted mt-2">
                   {qualityLabel(state)}
                 </p>
+                <div className="mt-2">
+                  <SpotifyLink
+                    label
+                    entry={{
+                      name: playback.item.name,
+                      link: spotifyLink(playback.item.uri),
+                    }}
+                  />
+                </div>
                 {!state.active && (
                   <button
                     onClick={() => void run(spotifyResume())}

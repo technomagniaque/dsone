@@ -25,6 +25,7 @@ mod restarts;
 mod soloist;
 pub mod webapi;
 
+use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -218,6 +219,8 @@ struct Inner {
     /// Asked to run, and not to stop since.
     wanted: bool,
     restarts: Restarts,
+    /// Counts what the user chose to play, on any service.
+    choices: u64,
     state: SpotifyState,
     session: Session,
     config: Config,
@@ -563,12 +566,57 @@ impl SpotifyEngine {
     /// Starts a track, album, playlist or episode.
     pub async fn play(&self, uri: &str) -> Result<(), String> {
         let uri = playable_uri(uri).ok_or("This is not a Spotify link")?;
+        self.prepare().await?;
+        self.jump("play", json!({ "uri": uri })).await
+    }
+
+    /// Ready for a choice of the user's; its number tells whether a newer one
+    /// came since.
+    async fn prepare(&self) -> Result<u64, String> {
         self.start().await?;
-        if !lock(&self.inner).state.playback.logged_in {
+        let mut i = lock(&self.inner);
+        if !i.state.playback.logged_in {
             return Err("Choose dsone in the Spotify app first, to sign in".into());
         }
-        lock(&self.inner).session.released = false;
-        self.jump("play", json!({ "uri": uri })).await
+        i.session.released = false;
+        i.choices += 1;
+        Ok(i.choices)
+    }
+
+    /// Plays an album or a playlist from one of its tracks. Soloist has no
+    /// command for it, so Spotify's Web API asks it of Soloist. When it cannot,
+    /// the track plays alone, and the answer says why.
+    pub async fn play_within(
+        &self,
+        api: &webapi::WebApi,
+        uri: &str,
+        context: &str,
+    ) -> Result<Option<String>, String> {
+        let choice = self.prepare().await?;
+        let name = lock(&self.inner).state.device_name.clone();
+        // Before the jump: what plays now goes on during this question.
+        let device = api.device(&name).await;
+        // The user may have chosen something else meanwhile, also elsewhere.
+        let still_wanted = || lock(&self.inner).choices == choice;
+        if !still_wanted() {
+            return Ok(None);
+        }
+        let started = match device {
+            Ok(id) => {
+                let ask = async { api.start_at(&id, context, uri).await };
+                self.jump_by(ask).await
+            }
+            Err(e) => Err(e),
+        };
+        let Err(why) = started else {
+            return Ok(None);
+        };
+        log::info!("[spotify] only the track plays: {why}");
+        if !still_wanted() {
+            return Ok(None);
+        }
+        self.play(uri).await?;
+        Ok(Some(why.to_string()))
     }
 
     pub async fn pause(&self) -> Result<(), String> {
@@ -656,6 +704,7 @@ impl SpotifyEngine {
         let mut must_pause = false;
         self.update(|i| {
             must_pause = i.session.release(i.state.playback.status);
+            i.choices += 1;
         });
         if must_pause {
             let _ = self.send("pause", json!({})).await;
@@ -667,13 +716,18 @@ impl SpotifyEngine {
     /// and the virtual card waits until Soloist has jumped. Nothing of the old
     /// track comes back, and nothing of the new one is lost.
     async fn jump(&self, name: &str, fields: serde_json::Value) -> Result<(), String> {
+        self.jump_by(self.send(name, fields)).await
+    }
+
+    /// The same, asked for by `ask`.
+    async fn jump_by<E>(&self, ask: impl Future<Output = Result<(), E>>) -> Result<(), E> {
         let playing = {
             let mut i = lock(&self.inner);
             i.session.stale |= i.session.active && i.session.paused;
             i.session.active && !i.session.paused
         };
         let ticket = self.gate.shut(playing);
-        if let Err(e) = self.send(name, fields).await {
+        if let Err(e) = ask.await {
             self.gate.reset();
             return Err(e);
         }
@@ -1095,6 +1149,59 @@ mod tests {
         e.release().await;
         assert!(!e.is_active());
         assert!(e.play("not a link").await.is_err());
+    }
+
+    #[cfg(all(target_os = "linux", feature = "spotify"))]
+    #[tokio::test]
+    async fn an_album_starts_at_a_track_or_the_track_plays_alone() {
+        const ID: &str = "2up3OPMp9Tb4dAKM2erWXQ";
+        let (album, track) = (format!("spotify:album:{ID}"), format!("spotify:track:{ID}"));
+        let dir = tempfile::tempdir().unwrap();
+        let fake = webapi::tests::Fake::start().await;
+        let api = fake.connected(dir.path(), 3600);
+        let e = engine(dir.path());
+        let (commands, mut sent) = mpsc::unbounded_channel();
+        *e.running.lock().await = Some(Running {
+            commands,
+            cancel: CancellationToken::new(),
+            task: tokio::spawn(std::future::pending()),
+        });
+        {
+            let mut i = lock(&e.inner);
+            i.state.playback.logged_in = true;
+            i.state.device_name = "dsone".into();
+        }
+        let here = json!({"devices": [{"id": "d", "name": "dsone", "is_active": true}]});
+
+        // Asked of Spotify, not of Soloist; the old track stays silent.
+        fake.answer(200, "", &here).answer(204, "", "");
+        assert_eq!(e.play_within(&api, &track, &album).await, Ok(None));
+        assert_eq!(fake.requests().len(), 2);
+        assert!(sent.try_recv().is_err());
+        assert!(e.gate.is_shut());
+        e.gate.landed(true);
+        e.gate.reset();
+
+        // Refused, or this device is not there: the track, and why.
+        fake.answer(200, "", &here)
+            .answer(403, "", json!({"error": {"message": "Restriction"}}));
+        let why = e.play_within(&api, &track, &album).await.unwrap();
+        assert_eq!(why.as_deref(), Some("Spotify refused: Restriction"));
+        assert!(sent.try_recv().unwrap().contains(&track));
+        fake.answer(200, "", json!({"devices": []}));
+        let why = e.play_within(&api, &track, &album).await.unwrap();
+        assert!(why.unwrap().contains("does not list this device"));
+        assert!(sent.try_recv().unwrap().contains(&track));
+
+        // TIDAL or Deezer started during the question: Spotify stays out.
+        fake.answer(200, "", &here);
+        let (answer, ()) = tokio::join!(e.play_within(&api, &track, &album), async {
+            tokio::task::yield_now().await;
+            e.release().await;
+        });
+        assert_eq!(answer, Ok(None));
+        assert!(!sent.try_recv().is_ok_and(|c| c.contains(&track)));
+        assert!(fake.requests().last().unwrap().starts_with("GET "));
     }
 
     #[cfg(unix)]

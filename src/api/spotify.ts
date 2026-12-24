@@ -67,8 +67,15 @@ export const spotifySaveKey = (key: string) =>
 export const spotifySetEnabled = (enabled: boolean) =>
   invoke<void>("spotify_set_enabled", { enabled });
 export const spotifyStart = () => invoke<void>("spotify_start");
-export const spotifyPlay = (uri: string) =>
-  invoke<void>("spotify_play", { uri });
+/** With `context`, that album or playlist from this track on. Resolves to the
+ *  reason when only the track plays. */
+export const spotifyPlay = (uri: string, context?: string) =>
+  invoke<string | null>("spotify_play", { uri, context });
+/** The same thing on Spotify; null for a local file or an advertisement. */
+export const spotifyLink = (uri: string) => {
+  const [, kind, id] = /^spotify:(\w+):(\w{22})$/.exec(uri) ?? [];
+  return id ? `https://open.spotify.com/${kind}/${id}` : null;
+};
 export const spotifyResume = () => invoke<void>("spotify_resume");
 export const spotifyRelease = () => invoke<void>("spotify_release");
 export const spotifyNext = () => invoke<void>("spotify_next");
