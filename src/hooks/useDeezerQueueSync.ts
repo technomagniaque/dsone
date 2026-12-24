@@ -7,16 +7,15 @@ import {
   deezerUserAtom,
 } from "../atoms/deezer";
 import {
-  contextSourceAtom,
   currentTrackAtom,
   historyAtom,
   isPlayingAtom,
-  manualQueueAtom,
-  originalQueueAtom,
   playbackSourceAtom,
+  playerServiceAtom,
   queueAtom,
   queueEpochAtom,
   repeatAtom,
+  serviceQueues,
   shuffleAtom,
   streamInfoAtom,
 } from "../atoms/playback";
@@ -27,8 +26,10 @@ import {
   type DeezerCloudQueueState,
 } from "../api/deezer";
 import { useToast } from "../contexts/ToastContext";
+import { parkedTrackAtom } from "../atoms/spotify";
 import { ensureQid } from "../lib/qid";
-import { isDeezer } from "../lib/provider";
+import { bringQueue, isPlayerFree } from "../lib/serviceQueue";
+import { isDeezer, isSpotify } from "../lib/provider";
 import type { Track } from "../types";
 
 type JotaiStore = ReturnType<typeof useStore>;
@@ -74,7 +75,8 @@ export function collectDeezerQueue(
 }
 
 /** Apply a pulled Deezer Cloud Queue state into SONE's Jotai store (paused,
- *  ready to resume at the exact synced track). */
+ *  ready to resume at the exact synced track). It is Deezer's queue: when
+ *  another service has the player, it waits with the others. */
 export function applyDeezerCloudQueue(
   store: JotaiStore,
   cloud: DeezerCloudQueueState,
@@ -88,31 +90,48 @@ export function applyDeezerCloudQueue(
   const active = stamped[pos];
   const after = stamped.slice(pos + 1);
 
-  const prevTrack = store.get(currentTrackAtom);
-  if (!store.get(isPlayingAtom) && prevTrack && prevTrack.id !== active.id) {
-    // Reset any paused GStreamer pipeline so pressing Play loads the newly
-    // synced phone track instead of resuming the previous local track.
-    invoke("stop_track").catch((err) =>
-      console.warn("[deezer-sync] could not stop the previous track:", err),
-    );
-  }
-  store.set(historyAtom, before);
-  store.set(currentTrackAtom, active);
-  store.set(queueAtom, after);
-  store.set(manualQueueAtom, []);
-  store.set(originalQueueAtom, null);
-  store.set(repeatAtom, cloud.repeatMode);
-  store.set(shuffleAtom, cloud.shuffled);
-  store.set(streamInfoAtom, null);
+  if (isPlayerFree(store)) bringQueue(store, "deezer");
+  const own = serviceQueues.deezer;
+  const deezerHasPlayer = store.get(playerServiceAtom) === "deezer";
   const source = {
     type: "deezer-cloud-sync",
     id: cloud.localQueueId ?? "deezer-cloud",
     name: "Deezer Cloud Sync",
     tracks: stamped,
   };
-  store.set(playbackSourceAtom, source);
-  store.set(contextSourceAtom, source);
-  store.set(queueEpochAtom, (e) => e + 1);
+  store.set(own.history, before);
+  store.set(own.queue, after);
+  store.set(own.manualQueue, []);
+  store.set(own.originalQueue, null);
+  store.set(own.playbackSource, source);
+  store.set(own.contextSource, source);
+  store.set(queueEpochAtom, "deezer");
+
+  if (!deezerHasPlayer) {
+    store.set(own.current, active);
+    store.set(own.shuffle, cloud.shuffled);
+  } else {
+    store.set(repeatAtom, cloud.repeatMode);
+    store.set(shuffleAtom, cloud.shuffled);
+    const prevTrack = store.get(currentTrackAtom);
+    if (isSpotify(prevTrack)) {
+      store.set(parkedTrackAtom, active);
+    } else {
+      if (
+        !store.get(isPlayingAtom) &&
+        prevTrack &&
+        prevTrack.id !== active.id
+      ) {
+        // Reset any paused GStreamer pipeline so pressing Play loads the newly
+        // synced phone track instead of resuming the previous local track.
+        invoke("stop_track").catch((err) =>
+          console.warn("[deezer-sync] could not stop the previous track:", err),
+        );
+      }
+      store.set(currentTrackAtom, active);
+      store.set(streamInfoAtom, null);
+    }
+  }
   store.set(deezerQueueSyncStatusAtom, {
     version: cloud.version,
     localQueueId: cloud.localQueueId ?? null,
@@ -261,6 +280,8 @@ export function useDeezerQueueSync() {
       if (!user || !enabled) return;
       // Never hijack an actively playing session in dsone.
       if (store.get(isPlayingAtom)) return;
+      // Nor a paused Spotify: the pull would replace the current track.
+      if (isSpotify(store.get(currentTrackAtom))) return;
       const now = Date.now();
       if (reason === "focus" && now - lastPullCheckRef.current < 4_000) return;
       if (reason === "poll" && now - lastPullCheckRef.current < 11_000) return;
@@ -278,6 +299,7 @@ export function useDeezerQueueSync() {
         // Playback may have started while the pull was in flight: never
         // replace the queue under a playing track.
         if (store.get(isPlayingAtom)) return;
+        if (isSpotify(store.get(currentTrackAtom))) return;
         const active = applyDeezerCloudQueue(store, cloud);
         if (active) {
           lastSyncedSigRef.current = buildQueueSignature(

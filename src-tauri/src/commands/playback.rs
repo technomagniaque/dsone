@@ -222,6 +222,7 @@ pub async fn play_tidal_track(
     // Apply normalization gain BEFORE play_url so the pipeline builds with
     // the correct current_norm_gain — prevents volume spike on track start.
     let player = state.audio_player.clone();
+    state.spotify.release().await;
     tokio::task::spawn_blocking(move || {
         player.set_normalization_gain(norm_gain)?;
         player.play_url(&uri, None)
@@ -246,6 +247,7 @@ pub async fn set_next_track(
     qid: String,
     use_track_gain: bool,
 ) -> Result<StreamInfo, SoneError> {
+    super::spotify::refuse_while_playing(&state)?;
     let (info, uri, gain, rg, peak, is_dash) =
         resolve_play_uri(state.inner(), track_id, use_track_gain).await?;
 
@@ -307,6 +309,9 @@ pub async fn get_video_metadata(
 #[tauri::command]
 pub async fn pause_track(state: State<'_, AppState>) -> Result<(), SoneError> {
     log::debug!("[pause_track]");
+    if state.spotify.is_active() {
+        return state.spotify.pause().await.map_err(SoneError::Audio);
+    }
     let result = state.audio_player.pause().map_err(SoneError::Audio);
     state.deezer_reporter.on_pause().await;
     state.tidal_reporter.on_pause().await;
@@ -317,6 +322,9 @@ pub async fn pause_track(state: State<'_, AppState>) -> Result<(), SoneError> {
 #[tauri::command]
 pub async fn resume_track(state: State<'_, AppState>) -> Result<(), SoneError> {
     log::debug!("[resume_track]");
+    if state.spotify.is_active() {
+        return state.spotify.resume().await.map_err(SoneError::Audio);
+    }
     let result = state.audio_player.resume().map_err(SoneError::Audio);
     state.deezer_reporter.on_resume().await;
     state.tidal_reporter.on_resume().await;
@@ -328,14 +336,20 @@ pub async fn resume_track(state: State<'_, AppState>) -> Result<(), SoneError> {
 /// now-playing surfaces, and notify the scrobble manager. Shared by the
 /// `stop_track` command and `logout`.
 pub(crate) async fn stop_playback(state: &AppState) -> Result<(), SoneError> {
+    state.spotify.release().await;
     let result = state.audio_player.stop().map_err(SoneError::Audio);
     #[cfg(target_os = "linux")]
     state.mpris.send(crate::mpris::MprisCommand::Stop);
     state.discord.send(crate::discord::DiscordCommand::Stop);
+    finish_reports(state).await;
+    result
+}
+
+/// Close the play being reported to Deezer, TIDAL and the scrobblers.
+pub(crate) async fn finish_reports(state: &AppState) {
     state.deezer_reporter.finish_active("stopped").await;
     state.tidal_reporter.on_track_stopped().await;
     state.scrobble_manager.on_track_stopped().await;
-    result
 }
 
 #[tauri::command]
@@ -356,6 +370,11 @@ pub fn set_volume(state: State<'_, AppState>, level: f32) -> Result<(), SoneErro
         volume: level as f64,
     });
 
+    // The Spotify app shows the volume dsone applies.
+    let spotify = state.spotify.clone();
+    let percent = super::spotify::to_percent(level);
+    tauri::async_runtime::spawn(async move { spotify.volume_changed(percent).await });
+
     // Save volume to settings
     if let Some(mut settings) = state.load_settings() {
         settings.volume = level;
@@ -369,6 +388,9 @@ pub fn set_volume(state: State<'_, AppState>, level: f32) -> Result<(), SoneErro
 // audio thread froze the whole window.
 #[tauri::command]
 pub async fn get_playback_position(state: State<'_, AppState>) -> Result<f32, SoneError> {
+    if state.spotify.is_active() {
+        return Ok(state.spotify.position_secs());
+    }
     let player = state.audio_player.clone();
     tokio::task::spawn_blocking(move || player.get_position())
         .await
@@ -379,10 +401,13 @@ pub async fn get_playback_position(state: State<'_, AppState>) -> Result<f32, So
 #[tauri::command(rename_all = "camelCase")]
 pub async fn seek_track(state: State<'_, AppState>, position_secs: f32) -> Result<(), SoneError> {
     log::debug!("[seek_track]: position_secs={:.1}", position_secs);
-    let result = state
-        .audio_player
-        .seek(position_secs)
-        .map_err(SoneError::Audio);
+    let spotify = state.spotify.is_active();
+    let result = if spotify {
+        state.spotify.seek(position_secs).await
+    } else {
+        state.audio_player.seek(position_secs)
+    }
+    .map_err(SoneError::Audio);
     #[cfg(target_os = "linux")]
     state.mpris.send(crate::mpris::MprisCommand::Seeked {
         position_secs: position_secs as f64,
@@ -390,14 +415,20 @@ pub async fn seek_track(state: State<'_, AppState>, position_secs: f32) -> Resul
     state.discord.send(crate::discord::DiscordCommand::Seeked {
         position_secs: position_secs as f64,
     });
-    state.deezer_reporter.on_seek().await;
-    state.tidal_reporter.on_seek().await;
-    state.scrobble_manager.on_seek().await;
+    if !spotify {
+        state.deezer_reporter.on_seek().await;
+        state.tidal_reporter.on_seek().await;
+        state.scrobble_manager.on_seek().await;
+    }
     result
 }
 
 #[tauri::command]
 pub async fn is_track_finished(state: State<'_, AppState>) -> Result<bool, SoneError> {
+    // Spotify's own queue follows on by itself.
+    if state.spotify.is_active() {
+        return Ok(false);
+    }
     let player = state.audio_player.clone();
     tokio::task::spawn_blocking(move || player.is_finished())
         .await

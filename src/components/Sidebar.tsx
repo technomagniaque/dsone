@@ -63,7 +63,10 @@ import {
 } from "../atoms/playlists";
 import { sidebarCollapsedAtom, feedUnseenCountAtom } from "../atoms/ui";
 import { currentViewAtom } from "../atoms/navigation";
+import { homeView } from "../lib/serviceViews";
 import AiBadge from "./AiBadge";
+import { currentServiceAtom } from "../atoms/service";
+import ServiceSwitcher from "./ServiceSwitcher";
 import DeezerSidebarSection from "./deezer/DeezerSidebarSection";
 import { deezerUserAtom } from "../atoms/deezer";
 
@@ -82,8 +85,11 @@ export default function Sidebar() {
   } = useNavigation();
   const currentView = useAtomValue(currentViewAtom);
   const feedUnseenCount = useAtomValue(feedUnseenCountAtom);
-  const { authTokens, isAuthenticated: tidalSignedIn } = useAuth();
-  const deezerSignedIn = !!useAtomValue(deezerUserAtom);
+  const { authTokens, isAuthenticated } = useAuth();
+  const service = useAtomValue(currentServiceAtom);
+  const isHome = currentView.type === homeView(service).type;
+  const showTidal = isAuthenticated && service === "tidal";
+  const showDeezer = !!useAtomValue(deezerUserAtom) && service === "deezer";
   const [isCollapsed, setIsCollapsed] = useAtom(sidebarCollapsedAtom);
   const [activeFilter, setActiveFilter] = useState<
     "playlists" | "albums" | "artists" | "mixes"
@@ -431,12 +437,14 @@ export default function Sidebar() {
         isCollapsed ? "w-[60px]" : "w-[280px] min-w-[240px] max-w-[340px]"
       }`}
     >
+      <ServiceSwitcher collapsed={isCollapsed} />
+
       {/* Navigation */}
       <nav className="px-2 pt-3 space-y-0.5">
         <button
           onClick={navigateHome}
           className={`w-full flex items-center gap-3 px-2.5 py-2.5 rounded-md transition-colors duration-150 group ${
-            currentView.type === "home"
+            isHome
               ? "text-th-text-primary bg-th-hl-med"
               : "text-th-text-secondary hover:text-th-text-primary hover:bg-th-border-subtle"
           } ${isCollapsed ? "justify-center px-0" : ""}`}
@@ -445,7 +453,21 @@ export default function Sidebar() {
           <Home size={20} strokeWidth={2} />
           {!isCollapsed && <span className="font-semibold text-sm">Home</span>}
         </button>
-        {tidalSignedIn && (
+        {!showTidal && (
+          <button
+            onClick={() => setIsCollapsed(!isCollapsed)}
+            className={`w-full flex items-center gap-3 px-2.5 py-2.5 rounded-md text-th-text-secondary hover:text-th-text-primary hover:bg-th-border-subtle transition-colors duration-150 ${
+              isCollapsed ? "justify-center px-0" : ""
+            }`}
+            title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <Library size={20} strokeWidth={2} />
+            {!isCollapsed && (
+              <span className="font-semibold text-sm">Your Library</span>
+            )}
+          </button>
+        )}
+        {showTidal && (
           <>
             <button
               onClick={navigateToExplore}
@@ -485,12 +507,11 @@ export default function Sidebar() {
         )}
       </nav>
 
-      {deezerSignedIn && (
-        <DeezerSidebarSection collapsed={isCollapsed} fill={!tidalSignedIn} />
-      )}
+      {/* Library (Deezer) */}
+      {showDeezer && <DeezerSidebarSection collapsed={isCollapsed} />}
 
       {/* Library Header (TIDAL) */}
-      {tidalSignedIn && (
+      {showTidal && (
         <div className="flex-1 flex flex-col min-h-0">
           <div
             className={`px-2 py-1.5 flex items-center ${

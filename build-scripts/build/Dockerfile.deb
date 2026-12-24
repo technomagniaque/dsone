@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
-FROM ubuntu:22.04
+# 24.04 at least: Spotify's virtual sound card needs PipeWire 0.3.49, and 22.04
+# stops at 0.3.48.
+FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -27,6 +29,8 @@ RUN apt-get update && apt-get install -y \
     gstreamer1.0-alsa \
     libsecret-1-dev \
     libasound2-dev \
+    libpipewire-0.3-dev \
+    libclang-dev \
     xdg-utils \
     && rm -rf /var/lib/apt/lists/*
 

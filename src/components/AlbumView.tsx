@@ -52,6 +52,10 @@ import {
   formatTotalDuration,
 } from "../utils/itemHelpers";
 
+/** Spotify albums have no page here: nothing links to one. */
+const notOnSpotify = () =>
+  Promise.reject(new Error("Spotify albums open in its app"));
+
 interface AlbumViewProps {
   albumId: number;
   albumInfo?: { title: string; cover?: string; artistName?: string };
@@ -102,6 +106,7 @@ export default function AlbumView({
   const sourceType = matchProvider(from, {
     tidal: () => "album",
     deezer: () => "deezer-album",
+    spotify: () => "spotify-album",
   });
   const playSource = usePlaySource();
   const {
@@ -139,6 +144,7 @@ export default function AlbumView({
   const albumFavorited = matchProvider(from, {
     tidal: () => favoriteAlbumIds,
     deezer: () => deezerFavAlbumIds,
+    spotify: () => new Set<number>(),
   }).has(albumId);
 
   useEffect(() => {
@@ -155,6 +161,7 @@ export default function AlbumView({
           {
             tidal: async () => (await getAlbumPage(albumId)).page,
             deezer: () => loadDeezerAlbumPage(albumId),
+            spotify: notOnSpotify,
           },
         );
         if (!cancelled) {
@@ -253,6 +260,7 @@ export default function AlbumView({
               : "Removed album from Deezer favorites",
           );
         },
+        spotify: notOnSpotify,
       });
     } catch (err) {
       console.error("Failed to toggle album favorite:", err);
@@ -300,6 +308,7 @@ export default function AlbumView({
         matchProvider(from, {
           tidal: () => getShareUrl(albumMediaItem),
           deezer: () => getDeezerShareUrl("album", albumId),
+          spotify: () => "",
         }),
       );
       showToast("Copied share link to clipboard");

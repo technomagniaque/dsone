@@ -10,5 +10,7 @@ pub mod playback;
 pub mod profile;
 pub mod scrobble;
 pub mod search;
+pub mod spotify;
+pub mod spotify_catalog;
 pub mod updates;
 pub mod utility;

@@ -36,6 +36,10 @@ import type {
   FavoriteMix,
 } from "../types";
 
+const NONE = new Set<number>();
+const notOnSpotify = () =>
+  Promise.reject(new Error("Spotify favourites are changed in its app"));
+
 export function useFavorites() {
   const [favoriteTrackIds, setFavoriteTrackIds] = useAtom(favoriteTrackIdsAtom);
   const [favoriteVideoIds, setFavoriteVideoIds] = useAtom(favoriteVideoIdsAtom);
@@ -87,6 +91,7 @@ export function useFavorites() {
       matchProvider(track, {
         tidal: () => favoriteTrackIds,
         deezer: () => deezerFavoriteTrackIds,
+        spotify: () => NONE,
       }).has(track.id),
     [deezerFavoriteTrackIds, favoriteTrackIds],
   );
@@ -143,6 +148,7 @@ export function useFavorites() {
       matchProvider(track, {
         tidal: () => addTidalFavorite(trackId, track),
         deezer: () => setDeezerFavorite(trackId, true),
+        spotify: notOnSpotify,
       }),
     [addTidalFavorite, setDeezerFavorite],
   );
@@ -152,6 +158,7 @@ export function useFavorites() {
       matchProvider(track, {
         tidal: () => removeTidalFavorite(trackId),
         deezer: () => setDeezerFavorite(trackId, false),
+        spotify: notOnSpotify,
       }),
     [removeTidalFavorite, setDeezerFavorite],
   );

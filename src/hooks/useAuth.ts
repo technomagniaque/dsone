@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { invoke } from "@tauri-apps/api/core";
 import {
   isAuthenticatedAtom,
@@ -21,15 +21,6 @@ import {
   updatedPlaylistsAtom,
 } from "../atoms/playlists";
 import {
-  isPlayingAtom,
-  currentTrackAtom,
-  queueAtom,
-  historyAtom,
-  streamInfoAtom,
-  userPausedAtom,
-  queueEpochAtom,
-} from "../atoms/playback";
-import {
   favoriteTrackIdsAtom,
   favoriteAlbumIdsAtom,
   favoritePlaylistUuidsAtom,
@@ -39,7 +30,10 @@ import {
   optimisticFollowedArtistsAtom,
   optimisticFavoriteMixesAtom,
 } from "../atoms/favorites";
-import { currentViewAtom } from "../atoms/navigation";
+import {
+  forgetServicePlayback,
+  forgetServiceTraces,
+} from "../lib/serviceSession";
 import { clearAllOffsets } from "../lib/scrollMemory";
 import {
   clearCache,
@@ -54,10 +48,8 @@ import type {
   PlaylistOrFolder,
 } from "../types";
 
-const PLAYBACK_STATE_KEY = "sone.playback-state.v1";
-const VOLUME_STATE_KEY = "sone.volume.v1";
-
 export function useAuth() {
+  const store = useStore();
   const [isAuthenticated, setIsAuthenticated] = useAtom(isAuthenticatedAtom);
   const [authTokens, setAuthTokens] = useAtom(authTokensAtom);
   const userName = useAtomValue(userNameAtom);
@@ -66,13 +58,6 @@ export function useAuth() {
   const setUserName = useSetAtom(userNameAtom);
   const setCurrentUserAvatar = useSetAtom(currentUserAvatarAtom);
   const setUserPlaylists = useSetAtom(userPlaylistsAtom);
-  const setIsPlaying = useSetAtom(isPlayingAtom);
-  const setCurrentTrack = useSetAtom(currentTrackAtom);
-  const setQueue = useSetAtom(queueAtom);
-  const setQueueEpoch = useSetAtom(queueEpochAtom);
-  const setHistory = useSetAtom(historyAtom);
-  const setStreamInfo = useSetAtom(streamInfoAtom);
-  const setUserPaused = useSetAtom(userPausedAtom);
   const setFavoriteTrackIds = useSetAtom(favoriteTrackIdsAtom);
   const setFavoriteAlbumIds = useSetAtom(favoriteAlbumIdsAtom);
   const setFavoritePlaylistUuids = useSetAtom(favoritePlaylistUuidsAtom);
@@ -83,7 +68,6 @@ export function useAuth() {
     optimisticFollowedArtistsAtom,
   );
   const setOptimisticFavoriteMixes = useSetAtom(optimisticFavoriteMixesAtom);
-  const setCurrentView = useSetAtom(currentViewAtom);
   const setAllPlaylists = useSetAtom(allPlaylistsAtom);
   const setAllFolders = useSetAtom(allFoldersAtom);
   const setAllFoldersFetched = useSetAtom(allFoldersFetchedAtom);
@@ -238,11 +222,7 @@ export function useAuth() {
   );
 
   const logout = useCallback(async () => {
-    // Clear playback intent immediately so any in-flight track event is ignored.
-    setIsPlaying(false);
-    setCurrentTrack(null);
-    setQueue([]);
-    setQueueEpoch((e) => e + 1);
+    await forgetServicePlayback(store, "tidal");
     try {
       await invoke("logout");
     } catch (error) {
@@ -253,10 +233,6 @@ export function useAuth() {
       setIsAuthenticated(false);
       setUserName("TIDAL User");
       setCurrentUserAvatar(null);
-      // Playback
-      setHistory([]);
-      setStreamInfo(null);
-      setUserPaused(false);
       // Favorites (all kinds) + optimistic overlays
       setFavoriteTrackIds(new Set());
       setFavoriteAlbumIds(new Set());
@@ -280,28 +256,15 @@ export function useAuth() {
       setUpdatedPlaylists(new Map());
       // Navigation
       clearAllOffsets();
-      setCurrentView({ type: "home" });
-      try {
-        localStorage.removeItem(PLAYBACK_STATE_KEY);
-        localStorage.removeItem(VOLUME_STATE_KEY);
-        localStorage.removeItem("sone.search-history");
-      } catch (err) {
-        console.error("Failed to clear local storage:", err);
-      }
+      forgetServiceTraces(store, "tidal");
     }
   }, [
+    store,
     setAuthTokens,
     setIsAuthenticated,
     setUserName,
     setCurrentUserAvatar,
     setUserPlaylists,
-    setIsPlaying,
-    setCurrentTrack,
-    setQueue,
-    setQueueEpoch,
-    setHistory,
-    setStreamInfo,
-    setUserPaused,
     setFavoriteTrackIds,
     setFavoriteAlbumIds,
     setFavoritePlaylistUuids,
@@ -320,7 +283,6 @@ export function useAuth() {
     setAddedToFolder,
     setRenamedFolders,
     setUpdatedPlaylists,
-    setCurrentView,
   ]);
 
   const getUserPlaylists = useCallback(

@@ -69,6 +69,8 @@ jobs:
             libgstreamer-plugins-base1.0-dev \
             libsecret-1-dev \
             libasound2-dev \
+            libpipewire-0.3-dev \
+            libclang-dev \
             gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad
 

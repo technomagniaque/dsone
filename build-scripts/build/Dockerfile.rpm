@@ -18,6 +18,8 @@ RUN dnf install -y \
     gstreamer1-plugins-bad-free \
     gstreamer1-plugin-libav \
     alsa-lib-devel \
+    pipewire-devel \
+    clang-devel \
     libsecret-devel \
     xdg-utils \
     && dnf clean all

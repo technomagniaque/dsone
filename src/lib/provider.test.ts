@@ -41,7 +41,7 @@ describe("provider dispatch", () => {
 });
 
 // A service this build does not know, as a newer dsone could have saved one.
-const unknown = { id: 7, provider: "spotify" as unknown as Provider };
+const unknown = { id: 7, provider: "qobuz" as unknown as Provider };
 
 describe("providerOf", () => {
   it("reads the tag, and takes untagged legacy items for TIDAL", () => {
@@ -53,10 +53,11 @@ describe("providerOf", () => {
   });
 
   it("lists every service once, with a label", () => {
-    expect(PROVIDERS).toEqual(["tidal", "deezer"]);
+    expect(PROVIDERS).toEqual(["tidal", "deezer", "spotify"]);
     expect(PROVIDERS.map((p) => PROVIDER_LABELS[p])).toEqual([
       "TIDAL",
       "Deezer",
+      "Spotify",
     ]);
   });
 });
@@ -65,28 +66,43 @@ describe("matchProvider", () => {
   it("runs only the branch of the item's service", () => {
     const tidal = vi.fn(() => "t");
     const deezer = vi.fn(() => "d");
-    expect(matchProvider({ provider: "deezer" }, { tidal, deezer })).toBe("d");
+    const spotify = vi.fn(() => "s");
+    expect(
+      matchProvider({ provider: "deezer" }, { tidal, deezer, spotify }),
+    ).toBe("d");
     expect(tidal).not.toHaveBeenCalled();
-    expect(matchProvider({}, { tidal, deezer })).toBe("t");
+    expect(matchProvider({}, { tidal, deezer, spotify })).toBe("t");
     expect(deezer).toHaveBeenCalledTimes(1);
   });
 
   it("refuses an unknown service instead of falling back to TIDAL", () => {
     const tidal = vi.fn();
-    expect(() => matchProvider(unknown, { tidal, deezer: vi.fn() })).toThrow(
-      /spotify/,
-    );
+    expect(() =>
+      matchProvider(unknown, { tidal, deezer: vi.fn(), spotify: vi.fn() }),
+    ).toThrow(/qobuz/);
     expect(tidal).not.toHaveBeenCalled();
-    expect(() => playCommandFor(unknown)).toThrow(/spotify/);
-    expect(() => nextTrackCommandFor(unknown)).toThrow(/spotify/);
+    expect(() => playCommandFor(unknown)).toThrow(/qobuz/);
+    expect(() => nextTrackCommandFor(unknown)).toThrow(/qobuz/);
   });
 
   it("does not take an inherited object property for a service", () => {
     const odd = { provider: "toString" as unknown as Provider };
     expect(() =>
-      matchProvider(odd, { tidal: vi.fn(), deezer: vi.fn() }),
+      matchProvider(odd, { tidal: vi.fn(), deezer: vi.fn(), spotify: vi.fn() }),
     ).toThrow(/toString/);
     expect(hasKnownProvider(odd)).toBe(false);
+  });
+});
+
+describe("Spotify tracks", () => {
+  it("never go through the commands of another service", () => {
+    const t = { provider: "spotify" as const };
+    expect(() => playCommandFor(t)).toThrow(/Soloist/);
+    expect(() => nextTrackCommandFor(t)).toThrow(/Soloist/);
+  });
+
+  it("are not a search source yet", () => {
+    expect(resolveSearchProvider("spotify", true, true)).toBe("tidal");
   });
 });
 

@@ -25,6 +25,8 @@ import { useAuth } from "./hooks/useAuth";
 import { useNavigation } from "./hooks/useNavigation";
 import { useAtomValue } from "jotai";
 import { currentViewAtom } from "./atoms/navigation";
+import { connectedServicesAtom, currentServiceAtom } from "./atoms/service";
+import type { Provider } from "./types";
 import { isAuthCheckingAtom } from "./atoms/auth";
 import { deezerAuthCheckingAtom, deezerUserAtom } from "./atoms/deezer";
 import DeezerHome from "./components/deezer/DeezerHome";
@@ -32,6 +34,7 @@ import DeezerTracksView from "./components/deezer/DeezerTracksView";
 import DeezerPlaylistView from "./components/deezer/DeezerPlaylistView";
 import DeezerArtistPage from "./components/deezer/DeezerArtistPage";
 import { decorationsAtom, hideTitleBarAtom } from "./atoms/ui";
+import SpotifyPage from "./components/spotify/SpotifyPage";
 import { ToastProvider } from "./contexts/ToastContext";
 import { matchProvider, providerOf } from "./lib/provider";
 import { useTheme } from "./hooks/useTheme";
@@ -63,6 +66,8 @@ function AppContent() {
   const deezerChecking = useAtomValue(deezerAuthCheckingAtom);
   const { navigateHome, navigateToExplore } = useNavigation();
   const currentView = useAtomValue(currentViewAtom);
+  const currentService = useAtomValue(currentServiceAtom);
+  const spotifyReady = useAtomValue(connectedServicesAtom).includes("spotify");
 
   // Either service alone is enough to enter the app. While TIDAL is not
   // signed in, wait for the Deezer restore too before showing the login.
@@ -77,13 +82,29 @@ function AppContent() {
   }
 
   // Nobody signed in: Deezer first, TIDAL stays one click away (optional).
-  if (!isAuthenticated && !deezerUser) {
+  if (!isAuthenticated && !deezerUser && !spotifyReady) {
     return (
       <AppChrome>
         <Login initialView="deezer" />
       </AppChrome>
     );
   }
+
+  // A service not signed in shows its sign-in page; the others stay usable.
+  const renderHome = (service: Provider) =>
+    matchProvider(
+      { provider: service },
+      {
+        tidal: () => (isAuthenticated ? <Home /> : <Login key="tidal" />),
+        deezer: () =>
+          deezerUser ? (
+            <DeezerHome />
+          ) : (
+            <Login key="deezer" initialView="deezer" />
+          ),
+        spotify: () => <SpotifyPage />,
+      },
+    );
 
   const renderView = () => {
     switch (currentView.type) {
@@ -115,6 +136,7 @@ function AppContent() {
               onBack={navigateHome}
             />
           ),
+          spotify: () => <SpotifyPage />,
         });
       case "favorites":
         return <FavoritesView onBack={navigateHome} />;
@@ -156,6 +178,7 @@ function AppContent() {
               onBack={navigateHome}
             />
           ),
+          spotify: () => <SpotifyPage />,
         });
       case "artistTracks":
         return (
@@ -206,18 +229,18 @@ function AppContent() {
           />
         );
       case "deezerHome":
-        return <DeezerHome />;
+        return renderHome("deezer");
       case "deezerFavorites":
         return <DeezerTracksView key="favorites" kind="favorites" />;
       case "deezerFlow":
         return <DeezerTracksView key="flow" kind="flow" />;
+      case "spotify":
+        return <SpotifyPage />;
       case "tidalLogin":
         return isAuthenticated ? <Home /> : <Login />;
       case "home":
       default:
-        // Deezer-only session: the TIDAL home would only fail; Deezer's
-        // home takes its place.
-        return isAuthenticated ? <Home /> : <DeezerHome />;
+        return renderHome(currentService);
     }
   };
 

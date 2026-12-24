@@ -40,7 +40,11 @@ interface AddToPlaylistMenuProps {
 const RECENT_PLAYLISTS_KEY: Record<Provider, string> = {
   tidal: "sone.recent-playlists.v1",
   deezer: "dsone.recent-deezer-playlists.v1",
+  spotify: "sone.svc.spotify.recent-playlists.v1",
 };
+/** The menu is not offered on Spotify tracks. */
+const noSpotifyPlaylists = () =>
+  Promise.reject(new Error("Spotify playlists are changed in its app"));
 const MAX_RECENT = 8;
 const DESC_MAX_LEN = 500;
 
@@ -129,6 +133,7 @@ export function CreatePlaylistModal({
               provider: "deezer",
             } as Playlist;
           },
+          spotify: noSpotifyPlaylists,
         },
       );
       pushRecentPlaylistId(provider, playlist.uuid);
@@ -437,6 +442,7 @@ export default function AddToPlaylistMenu({
   const allPlaylists = matchProvider(from, {
     tidal: () => tidalPlaylists,
     deezer: () => deezerPlaylists,
+    spotify: () => [],
   });
   const addTracksToPlaylist = useCallback(
     (playlistId: string, ids: number[]) =>
@@ -445,6 +451,7 @@ export default function AddToPlaylistMenu({
         {
           tidal: () => addTidalTracks(playlistId, ids),
           deezer: () => deezerAddTracksToPlaylist(Number(playlistId), ids),
+          spotify: noSpotifyPlaylists,
         },
       ),
     [provider, addTidalTracks],
@@ -554,6 +561,7 @@ export default function AddToPlaylistMenu({
           {
             tidal: () => setTidalPlaylists([]),
             deezer: () => bumpDeezerPlaylists((v) => v + 1),
+            spotify: () => {},
           },
         );
       } catch (err: any) {

@@ -16,6 +16,7 @@
   libsecret,
   alsa-lib,
   libpulseaudio,
+  pipewire,
   libayatana-appindicator,
   gst_all_1,
   src,
@@ -47,6 +48,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
     pnpmConfigHook
     pkg-config
     wrapGAppsHook3
+    # libclang, for the PipeWire bindings.
+    rustPlatform.bindgenHook
   ];
 
   buildInputs = [
@@ -58,6 +61,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     libsecret
     alsa-lib
     libpulseaudio
+    pipewire
     libayatana-appindicator
     gst_all_1.gstreamer
     gst_all_1.gst-plugins-base
