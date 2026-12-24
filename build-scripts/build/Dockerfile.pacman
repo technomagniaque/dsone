@@ -19,6 +19,8 @@ RUN pacman -Syu --noconfirm && pacman -S --noconfirm \
     gst-libav \
     libsecret \
     alsa-lib \
+    libpipewire \
+    clang \
     xdg-utils \
     nodejs npm \
     && pacman -Scc --noconfirm

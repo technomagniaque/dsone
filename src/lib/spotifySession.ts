@@ -58,14 +58,13 @@ export function spotifyTrack(item: SpotifyItem): Track {
   };
 }
 
-/** What Soloist reports about the source. The codec is only named when the
- *  tier says it. */
+/** What Soloist reports about the source. It names no codec: dsone gets decoded
+ *  samples. */
 export function spotifyStreamInfo(playback: SpotifyPlayback): StreamInfo {
   const { tier, bitDepth } = playback.quality;
   if (tier === "lossless") {
     return {
       url: "",
-      codec: "FLAC",
       bitDepth: bitDepth ?? undefined,
       sampleRate: 44_100,
       audioQuality: (bitDepth ?? 0) > 16 ? "HI_RES_LOSSLESS" : "LOSSLESS",
@@ -142,8 +141,7 @@ export function applySpotifyState(store: Store, next: SpotifyState): void {
   if (
     entering ||
     shown?.audioQuality !== info.audioQuality ||
-    shown?.bitDepth !== info.bitDepth ||
-    shown?.codec !== info.codec
+    shown?.bitDepth !== info.bitDepth
   ) {
     store.set(streamInfoAtom, info);
   }

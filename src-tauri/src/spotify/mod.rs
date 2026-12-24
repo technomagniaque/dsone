@@ -11,23 +11,27 @@
 
 #[cfg(target_os = "linux")]
 mod bridge;
+mod gate;
 mod protocol;
+mod restarts;
 mod soloist;
 pub mod webapi;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
 
+use gate::Gate;
 pub use protocol::playable_uri;
 use protocol::{command, Playback, Status};
+use restarts::Restarts;
 use soloist::Paths;
 
 use crate::crypto::Crypto;
@@ -39,6 +43,9 @@ use bridge::{Bridge, BridgeStats};
 /// PipeWire name of the virtual sound card.
 #[cfg(target_os = "linux")]
 const NODE: &str = "dsone-spotify";
+
+/// A reported position this far from the expected one is a jump, not drift.
+const JUMP_MS: u64 = 150;
 
 /// What the engine asks of the rest of dsone. A trait so the logic can be
 /// tested without a window, a sound card or PipeWire.
@@ -130,6 +137,9 @@ struct Session {
     /// Another service took the engine while Soloist was still playing: ignore
     /// its "playing" until it has really stopped, or it would take it back.
     released: bool,
+    /// Skipped or moved while paused: what the sound card still holds is old, so
+    /// the stream is rebuilt instead of resumed.
+    stale: bool,
     /// Volume last sent to Soloist. Reports are ignored until it echoes this,
     /// so its starting value (100 %) never reaches the speakers.
     sent_volume: Option<u8>,
@@ -147,7 +157,7 @@ impl Session {
                 Action::Begin
             } else if self.paused {
                 self.paused = false;
-                Action::Resume
+                self.resume_action()
             } else {
                 Action::None
             }
@@ -162,10 +172,19 @@ impl Session {
         }
     }
 
+    fn resume_action(&mut self) -> Action {
+        if std::mem::take(&mut self.stale) {
+            Action::Begin
+        } else {
+            Action::Resume
+        }
+    }
+
     /// Gives the engine up. True when Soloist has to be told to pause.
     fn release(&mut self, status: Status) -> bool {
         self.active = false;
         self.paused = false;
+        self.stale = false;
         self.released = status.is_running();
         self.released
     }
@@ -185,6 +204,8 @@ impl Session {
 
 #[derive(Default)]
 struct Inner {
+    /// Asked to run, and not to stop since.
+    wanted: bool,
     state: SpotifyState,
     session: Session,
     config: Config,
@@ -204,6 +225,9 @@ pub struct SpotifyEngine {
     inner: Arc<Mutex<Inner>>,
     running: tokio::sync::Mutex<Option<Running>>,
     url: Mutex<Option<String>>,
+    gate: Arc<Gate>,
+    /// Spotify stopped, or did not start, without being asked to.
+    lost: Arc<Notify>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -238,6 +262,8 @@ impl SpotifyEngine {
             inner: Arc::default(),
             running: tokio::sync::Mutex::new(None),
             url: Mutex::new(None),
+            gate: Arc::default(),
+            lost: Arc::default(),
         };
         {
             let mut i = lock(&engine.inner);
@@ -328,7 +354,8 @@ impl SpotifyEngine {
         }
     }
 
-    /// Starts with dsone, when the user set Spotify up.
+    /// Starts with dsone, when the user set Spotify up, then brings it back each
+    /// time it stops by accident. Never returns.
     pub async fn autostart(&self) {
         let (enabled, phase) = {
             let i = lock(&self.inner);
@@ -341,20 +368,61 @@ impl SpotifyEngine {
         if enabled && phase == Phase::Stopped {
             if let Err(e) = self.start().await {
                 log::warn!("[spotify] not started: {e}");
+                self.lost.notify_one();
+            }
+        }
+        self.keep_running().await;
+    }
+
+    async fn keep_running(&self) {
+        let mut restarts = Restarts::default();
+        let mut up_since: Option<Instant> = None;
+        loop {
+            self.lost.notified().await;
+            restarts.stopped(up_since.map_or(Duration::ZERO, |t| t.elapsed()));
+            up_since = None;
+            while self.may_restart() {
+                let Some(wait) = restarts.next_wait() else {
+                    log::warn!("[spotify] still not running: left stopped");
+                    break;
+                };
+                tokio::time::sleep(wait).await;
+                match self.start_if_wanted().await {
+                    Ok(()) => {
+                        log::info!("[spotify] running again");
+                        up_since = Some(Instant::now());
+                        break;
+                    }
+                    Err(e) => log::warn!("[spotify] not started again: {e}"),
+                }
             }
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    /// Not when the user turned it off, nor for a version Spotify retired.
+    fn may_restart(&self) -> bool {
+        let i = lock(&self.inner);
+        i.wanted && i.state.error != Some(soloist::Failure::Expired.to_string())
+    }
+
     pub async fn start(&self) -> Result<(), String> {
+        lock(&self.inner).wanted = true;
+        self.start_if_wanted().await
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    async fn start_if_wanted(&self) -> Result<(), String> {
         Err("Spotify needs PipeWire, on Linux".into())
     }
 
     #[cfg(target_os = "linux")]
-    pub async fn start(&self) -> Result<(), String> {
+    async fn start_if_wanted(&self) -> Result<(), String> {
         let mut running = self.running.lock().await;
         if running.as_ref().is_some_and(|r| !r.task.is_finished()) {
             return Ok(());
+        }
+        if !lock(&self.inner).wanted {
+            return Err("Spotify was turned off".into());
         }
         *running = None;
         let name = {
@@ -386,7 +454,9 @@ impl SpotifyEngine {
 
     #[cfg(target_os = "linux")]
     async fn launch(&self, name: &str) -> Result<Running, String> {
-        let bridge = tokio::task::spawn_blocking(|| Bridge::start(NODE))
+        self.gate.reset();
+        let gate = Arc::clone(&self.gate);
+        let bridge = tokio::task::spawn_blocking(move || Bridge::start(NODE, gate))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("PipeWire: {e}"))?;
@@ -432,6 +502,8 @@ impl SpotifyEngine {
             child,
             Arc::clone(&self.inner),
             Arc::clone(&self.host),
+            Arc::clone(&self.gate),
+            Arc::clone(&self.lost),
         ));
         self.update(|i| i.state.phase = Phase::Running);
         Ok(Running {
@@ -442,6 +514,7 @@ impl SpotifyEngine {
     }
 
     pub async fn stop(&self) {
+        lock(&self.inner).wanted = false;
         let running = self.running.lock().await.take();
         if let Some(r) = running {
             r.cancel.cancel();
@@ -472,9 +545,7 @@ impl SpotifyEngine {
             return Err("Choose dsone in the Spotify app first, to sign in".into());
         }
         lock(&self.inner).session.released = false;
-        self.send("play", json!({ "uri": uri })).await?;
-        self.drop_buffered_audio().await;
-        Ok(())
+        self.jump("play", json!({ "uri": uri })).await
     }
 
     pub async fn pause(&self) -> Result<(), String> {
@@ -490,34 +561,34 @@ impl SpotifyEngine {
 
     /// Continues, taking the engine back if another service had it.
     pub async fn resume(&self) -> Result<(), String> {
-        let was_paused = {
+        let action = {
             let mut i = lock(&self.inner);
             i.session.released = false;
-            i.session.active && std::mem::replace(&mut i.session.paused, false)
+            if i.session.active && std::mem::replace(&mut i.session.paused, false) {
+                i.session.resume_action()
+            } else {
+                Action::None
+            }
         };
-        if was_paused {
-            self.host.resume().await;
+        match action {
+            Action::Resume => self.host.resume().await,
+            Action::Begin => self.rebuild().await,
+            Action::None | Action::Pause => {}
         }
         self.send("play", json!({})).await
     }
 
     pub async fn next(&self) -> Result<(), String> {
-        self.send("skip_next", json!({})).await?;
-        self.drop_buffered_audio().await;
-        Ok(())
+        self.jump("skip_next", json!({})).await
     }
 
     pub async fn previous(&self) -> Result<(), String> {
-        self.send("skip_prev", json!({})).await?;
-        self.drop_buffered_audio().await;
-        Ok(())
+        self.jump("skip_prev", json!({})).await
     }
 
     pub async fn seek(&self, position_secs: f32) -> Result<(), String> {
         let ms = (position_secs.max(0.0) as f64 * 1000.0) as u64;
-        self.send("seek", json!({ "position_ms": ms })).await?;
-        self.drop_buffered_audio().await;
-        Ok(())
+        self.jump("seek", json!({ "position_ms": ms })).await
     }
 
     pub async fn set_shuffle(&self, enabled: bool) -> Result<(), String> {
@@ -568,19 +639,36 @@ impl SpotifyEngine {
         }
     }
 
-    /// After a skip or a seek, what is already on its way to the sound card is
-    /// stale. Rebuilding the stream drops it. Nothing new is lost: without a
-    /// reader the virtual card does not advance.
-    async fn drop_buffered_audio(&self) {
+    /// Asks for another track or position. What is already on its way to the
+    /// sound card is stale: the stream is rebuilt, which silences it at once,
+    /// and the virtual card waits until Soloist has jumped. Nothing of the old
+    /// track comes back, and nothing of the new one is lost.
+    async fn jump(&self, name: &str, fields: serde_json::Value) -> Result<(), String> {
         let playing = {
-            let i = lock(&self.inner);
+            let mut i = lock(&self.inner);
+            i.session.stale |= i.session.active && i.session.paused;
             i.session.active && !i.session.paused
         };
-        let url = lock(&self.url).clone();
-        if let (true, Some(url)) = (playing, url) {
-            if let Err(e) = self.host.begin(&url).await {
-                log::warn!("[spotify] stream not rebuilt: {e}");
-            }
+        let ticket = self.gate.shut(playing);
+        if let Err(e) = self.send(name, fields).await {
+            self.gate.reset();
+            return Err(e);
+        }
+        let gate = Arc::clone(&self.gate);
+        tokio::spawn(async move { gate.open_when_done(ticket).await });
+        if playing {
+            self.rebuild().await;
+        }
+        Ok(())
+    }
+
+    async fn rebuild(&self) {
+        let Some(url) = lock(&self.url).clone() else {
+            return;
+        };
+        if let Err(e) = self.host.begin(&url).await {
+            log::warn!("[spotify] stream not rebuilt: {e}");
+            self.gate.reset();
         }
     }
 }
@@ -612,25 +700,28 @@ struct Link {
     bridge: Bridge,
 }
 
+fn why_stopped(status: Option<std::process::ExitStatus>) -> String {
+    match status.and_then(|s| s.code()) {
+        Some(soloist::EXIT_EXPIRED) => soloist::Failure::Expired.to_string(),
+        Some(code) => format!("Soloist stopped (code {code})"),
+        None => "Soloist stopped".into(),
+    }
+}
+
 /// Lives as long as Soloist does.
 async fn supervise(
     mut link: Link,
     mut child: tokio::process::Child,
     inner: Arc<Mutex<Inner>>,
     host: Arc<dyn Host>,
+    gate: Arc<Gate>,
+    lost: Arc<Notify>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let error = loop {
         tokio::select! {
             () = link.cancel.cancelled() => break None,
-            status = child.wait() => {
-                let code = status.ok().and_then(|s| s.code());
-                break Some(if code == Some(soloist::EXIT_EXPIRED) {
-                    soloist::Failure::Expired.to_string()
-                } else {
-                    format!("Soloist stopped (code {})", code.map_or("?".into(), |c| c.to_string()))
-                });
-            }
+            status = child.wait() => break Some(why_stopped(status.ok())),
             Some(request) = link.requests.recv() => {
                 if let Err(e) = link.socket.send(Message::Text(request)).await {
                     break Some(format!("Connection to Soloist lost: {e}"));
@@ -638,7 +729,7 @@ async fn supervise(
             }
             message = link.socket.next() => match message {
                 Some(Ok(Message::Text(text))) => {
-                    let track = react(&text, &inner, &*host, &link.url, &link.commands).await;
+                    let track = react(&text, &inner, &*host, &link.url, &link.commands, &gate).await;
                     #[cfg(target_os = "linux")]
                     if track {
                         link.bridge.reset_stats();
@@ -647,15 +738,16 @@ async fn supervise(
                     let _ = track;
                 }
                 Some(Ok(_)) => {}
-                Some(Err(e)) => break Some(format!("Connection to Soloist lost: {e}")),
-                None => {
-                    // Usually Soloist going away: let `wait` say why.
-                    match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
-                        Ok(Ok(s)) if s.code() == Some(soloist::EXIT_EXPIRED) =>
-                            break Some(soloist::Failure::Expired.to_string()),
-                        _ => break Some("Connection to Soloist lost".into()),
+                // Usually Soloist going away: let `wait` say why.
+                lost => match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
+                    Ok(status) => break Some(why_stopped(status.ok())),
+                    Err(_) => {
+                        if let Some(Err(e)) = lost {
+                            log::warn!("[spotify] {e}");
+                        }
+                        break Some("Connection to Soloist lost".into());
                     }
-                }
+                },
             },
             _ = tick.tick() => {
                 #[cfg(target_os = "linux")]
@@ -674,6 +766,7 @@ async fn supervise(
     if was_active {
         host.end().await;
     }
+    let by_accident = error.is_some();
     if let Some(e) = &error {
         log::warn!("[spotify] {e}");
     }
@@ -684,6 +777,9 @@ async fn supervise(
         i.state.phase = Phase::Stopped;
         i.state.error = error;
     });
+    if by_accident {
+        lost.notify_one();
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -700,12 +796,20 @@ async fn react(
     host: &dyn Host,
     url: &str,
     commands: &mpsc::UnboundedSender<String>,
+    gate: &Gate,
 ) -> bool {
     let mut action = Action::None;
     let mut volume = None;
     let mut track = false;
+    let mut moved = false;
+    let mut started = false;
     update(inner, host, |i| {
+        let now = now_ms();
+        let expected = i.state.playback.position.at(now);
+        let was_running = i.state.playback.status.is_running();
         let change = i.state.playback.apply(text);
+        started = !was_running && i.state.playback.status.is_running();
+        moved = i.state.playback.position.at(now).abs_diff(expected) > JUMP_MS;
         track = change.track;
         if track {
             i.state.exact = None;
@@ -721,6 +825,9 @@ async fn react(
             action = i.session.on_status(status);
         }
     });
+    if track || moved || started {
+        gate.landed(track);
+    }
     if let Some(v) = volume {
         host.volume_requested(v);
     }
@@ -814,6 +921,7 @@ mod tests {
         inner: Mutex<Inner>,
         commands: mpsc::UnboundedSender<String>,
         sent: mpsc::UnboundedReceiver<String>,
+        gate: Gate,
     }
 
     impl Rig {
@@ -827,6 +935,7 @@ mod tests {
                 inner: Mutex::default(),
                 commands,
                 sent,
+                gate: Gate::default(),
             }
         }
         async fn status(&self, s: &str) -> Vec<String> {
@@ -834,7 +943,7 @@ mod tests {
                 .await
         }
         async fn message(&self, m: &str) -> Vec<String> {
-            react(m, &self.inner, &self.host, "u", &self.commands).await;
+            react(m, &self.inner, &self.host, "u", &self.commands, &self.gate).await;
             self.host.take()
         }
     }
@@ -848,6 +957,48 @@ mod tests {
         assert!(r.status("paused").await.is_empty());
         assert_eq!(r.status("playing").await, ["resume"]);
         assert!(lock(&r.inner).state.active);
+    }
+
+    #[tokio::test]
+    async fn only_a_new_track_or_position_ends_a_jump() {
+        let r = Rig::new(false);
+        let at = |ms: u64| {
+            json!({"type":"position_sync","position":
+                {"position_ms": ms, "timestamp_ms": now_ms(), "speed": 1.0}})
+            .to_string()
+        };
+        r.status("playing").await;
+        r.message(&at(5_000)).await;
+        let ticket = r.gate.shut(false);
+        r.message(&at(5_010)).await;
+        r.status("playing").await;
+        let wait = Duration::from_millis(100);
+        let done = r.gate.open_when_done(ticket);
+        assert!(tokio::time::timeout(wait, done).await.is_err());
+        r.message(&at(90_000)).await;
+        r.gate.open_when_done(ticket).await;
+        assert!(r.gate.lets_through());
+    }
+
+    #[tokio::test]
+    async fn playing_the_loaded_track_again_ends_the_jump() {
+        let r = Rig::new(false);
+        let ticket = r.gate.shut(false);
+        r.status("playing").await;
+        let wait = Duration::from_millis(100);
+        let done = r.gate.open_when_done(ticket);
+        assert!(tokio::time::timeout(wait, done).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_seek_during_a_pause_rebuilds_the_stream_on_resume() {
+        let r = Rig::new(false);
+        r.status("playing").await;
+        r.status("paused").await;
+        lock(&r.inner).session.stale = true;
+        assert_eq!(r.status("playing").await, ["begin u"]);
+        r.status("paused").await;
+        assert_eq!(r.status("playing").await, ["resume"]);
     }
 
     #[tokio::test]
@@ -921,6 +1072,31 @@ mod tests {
         e.release().await;
         assert!(!e.is_active());
         assert!(e.play("not a link").await.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_retired_version_is_told_apart_from_a_crash() {
+        use std::os::unix::process::ExitStatusExt;
+        let exit = |raw| why_stopped(Some(std::process::ExitStatus::from_raw(raw)));
+        assert_eq!(exit(10 << 8), soloist::Failure::Expired.to_string());
+        assert_eq!(exit(3 << 8), "Soloist stopped (code 3)");
+        assert_eq!(exit(9), "Soloist stopped");
+    }
+
+    #[tokio::test]
+    async fn it_comes_back_only_when_wanted_and_not_expired() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        assert!(!e.may_restart());
+        let _ = e.start().await;
+        assert!(e.may_restart());
+        lock(&e.inner).state.error = Some(soloist::Failure::Expired.to_string());
+        assert!(!e.may_restart());
+        lock(&e.inner).state.error = None;
+        e.stop().await;
+        assert!(!e.may_restart());
+        assert!(e.start_if_wanted().await.is_err());
     }
 
     #[test]

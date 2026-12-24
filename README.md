@@ -354,7 +354,7 @@ sudo apt install -y \
     libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev \
     libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
-    libsecret-1-dev libasound2-dev xdg-utils \
+    libsecret-1-dev libasound2-dev libpipewire-0.3-dev libclang-dev xdg-utils \
     pulseaudio-utils
 ```
 
@@ -377,7 +377,7 @@ sudo dnf install -y \
     webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel dbus-devel \
     gstreamer1-devel gstreamer1-plugins-base-devel \
     gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-libav \
-    libsecret-devel alsa-lib-devel xdg-utils \
+    libsecret-devel alsa-lib-devel pipewire-devel clang-devel xdg-utils \
     pulseaudio-utils
 ```
 
@@ -416,7 +416,7 @@ sudo pacman -S --needed \
     base-devel curl wget file patchelf \
     webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg openssl dbus \
     gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav \
-    libsecret alsa-lib xdg-utils \
+    libsecret alsa-lib libpipewire clang xdg-utils \
     libpulse
 ```
 

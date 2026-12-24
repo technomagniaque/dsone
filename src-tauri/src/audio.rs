@@ -696,13 +696,31 @@ fn make_stream_decodebin(uri: &str) -> Result<gst::Element, String> {
     } else {
         (STREAM_BUFFER_DURATION_NS, STREAM_BUFFER_SIZE_BYTES)
     };
-    gst::ElementFactory::make("uridecodebin")
+    let decodebin = gst::ElementFactory::make("uridecodebin")
         .property("uri", uri)
         .property("buffer-duration", duration)
         .property("buffer-size", size)
         .property("use-buffering", !live)
         .build()
-        .map_err(|e| format!("Failed to create uridecodebin: {e}"))
+        .map_err(|e| format!("Failed to create uridecodebin: {e}"))?;
+    if live {
+        decodebin.connect("source-setup", false, |args| {
+            if let Some(Ok(source)) = args.get(1).map(|v| v.get::<gst::Element>()) {
+                wait_forever(&source);
+            }
+            None
+        });
+    }
+    Ok(decodebin)
+}
+
+/// A live stream says nothing during a pause, however long it lasts. The
+/// default 15 s timeout would then reconnect and ask for the rest of a stream
+/// that has no past: a fatal error.
+fn wait_forever(source: &gst::Element) {
+    if source.has_property("timeout", None) {
+        source.set_property_from_str("timeout", "0");
+    }
 }
 
 /// 2b-A2: build + preroll the next-track branch on the executor thread.
@@ -1497,6 +1515,32 @@ fn spawn_alsa_writer(
                 }
             }
 
+            /// Freezes the output until playback resumes. Err(WRITE_STOPPED)
+            /// leaves without un-pausing the DAC into a stale buffer.
+            fn hold_while_paused(pcm: &alsa::PCM, paused: &AtomicBool, stop: &AtomicBool, silence: &[u8]) -> Result<(), &'static str> {
+                let can_hw = pcm.state() == alsa::pcm::State::Running
+                    && pcm.hw_params_current().map(|p| p.can_pause()).unwrap_or(false);
+                if can_hw { pcm.pause(true).ok(); }
+                while paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+                    if can_hw {
+                        // HW pause: DAC frozen, nothing to feed — just sleep
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    } else {
+                        // SW pause: blocking writei paces the thread (~50ms per period)
+                        write_silence(pcm, silence, stop)?;
+                    }
+                }
+                if stop.load(Ordering::Acquire) { return Err(WRITE_STOPPED); }
+                if can_hw {
+                    pcm.pause(false).ok();
+                } else {
+                    // Clear silence from ring buffer after software pause
+                    pcm.drop().ok();
+                    pcm.prepare().ok();
+                }
+                Ok(())
+            }
+
             /// Scale raw PCM samples in-place by a volume multiplier.
             fn apply_volume(data: &mut [u8], fmt: &PcmFormat, vol: f32) {
                 if (vol - 1.0).abs() < f32::EPSILON {
@@ -1595,37 +1639,15 @@ fn spawn_alsa_writer(
 
                         // Pause: freeze output immediately, spin until resumed
                         if paused.load(Ordering::Acquire) {
-                            let can_hw = pcm.state() == alsa::pcm::State::Running
-                                && pcm.hw_params_current().map(|p| p.can_pause()).unwrap_or(false);
-                            if can_hw { pcm.pause(true).ok(); }
-
-                            while paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
-                                if can_hw {
-                                    // HW pause: DAC frozen, nothing to feed — just sleep
-                                    std::thread::sleep(std::time::Duration::from_millis(50));
-                                } else {
-                                    // SW pause: blocking writei paces the thread (~50ms per period)
-                                    match write_silence(&pcm, &silence_buf, &stop) {
-                                        Ok(()) => {}
-                                        Err(WRITE_STOPPED) => break 'main,
-                                        Err(_) => {
-                                            *decoded_cell.lock().unwrap() = None;
-                                            *output_cell.lock().unwrap() = None;
-                                            report_fault(&app_handle, &tearing_down, &stop, serde_json::json!({ "kind": "device_disconnected" }), true);
-                                            break 'main;
-                                        }
-                                    }
+                            match hold_while_paused(&pcm, &paused, &stop, &silence_buf) {
+                                Ok(()) => {}
+                                Err(WRITE_STOPPED) => break 'main,
+                                Err(_) => {
+                                    *decoded_cell.lock().unwrap() = None;
+                                    *output_cell.lock().unwrap() = None;
+                                    report_fault(&app_handle, &tearing_down, &stop, serde_json::json!({ "kind": "device_disconnected" }), true);
+                                    break 'main;
                                 }
-                            }
-                            // Leave without un-pausing the DAC into a stale buffer.
-                            if stop.load(Ordering::Acquire) { break 'main; }
-
-                            if can_hw {
-                                pcm.pause(false).ok();
-                            } else {
-                                // Clear silence from ring buffer after software pause
-                                pcm.drop().ok();
-                                pcm.prepare().ok();
                             }
 
                             // Re-check generation — may have changed during pause (track change)
@@ -1899,7 +1921,15 @@ fn spawn_alsa_writer(
                     }
 
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                        match write_silence(&pcm, &silence_buf, &stop) {
+                        // A pause can find the queue empty, with the whole ALSA
+                        // buffer still to be heard: a live stream keeps next to
+                        // nothing queued.
+                        let idle = if paused.load(Ordering::Acquire) {
+                            hold_while_paused(&pcm, &paused, &stop, &silence_buf)
+                        } else {
+                            write_silence(&pcm, &silence_buf, &stop)
+                        };
+                        match idle {
                             Ok(()) => {}
                             Err(WRITE_STOPPED) => break 'main,
                             Err(_) => {
@@ -2183,6 +2213,7 @@ impl AudioPlayer {
             // negotiation), so a same-device exclusive↔bit-perfect toggle must
             // force a respawn rather than reuse a stale-mode writer.
             let mut writer_bit_perfect: Option<bool> = None;
+            let mut writer_buffering: Option<(u32, u32)> = None;
             let frames_written = Arc::new(AtomicU64::new(0));
             let current_sample_rate = Arc::new(AtomicU32::new(48000));
             let writer_gen = Arc::new(AtomicU64::new(0));
@@ -2424,8 +2455,20 @@ impl AudioPlayer {
 
                                     let device_changed = writer_device.as_deref() != Some(dev);
                                     let mode_changed = writer_bit_perfect != Some(bit_perfect);
+                                    // The device takes its buffer when it is opened: a
+                                    // writer kept across tracks would ignore the setting.
+                                    let buffering = (
+                                        crate::audio_output::alsa_buffer_us(),
+                                        crate::audio_output::alsa_period_us(),
+                                    );
+                                    let buffer_changed = writer_buffering != Some(buffering);
 
-                                    if !writer_alive || writer_tx.is_none() || device_changed || mode_changed {
+                                    if !writer_alive
+                                        || writer_tx.is_none()
+                                        || device_changed
+                                        || mode_changed
+                                        || buffer_changed
+                                    {
                                         lingering_writers.extend(shutdown_writer(
                                             writer_tx.take(),
                                             writer_thread.take(),
@@ -2463,6 +2506,7 @@ impl AudioPlayer {
                                         writer_supported_rates = Some(supported_rates);
                                         writer_device = Some(dev.to_string());
                                         writer_bit_perfect = Some(bit_perfect);
+                                        writer_buffering = Some(buffering);
                                     }
 
                                     let wtx = writer_tx.as_ref().unwrap().clone();
@@ -4596,6 +4640,20 @@ fn build_appsink_pipeline(
         });
     }
 
+    // A live stream waits here for the writer, not in the callback below: the
+    // callback holds the sink's preroll lock, which a pause needs. Waiting there
+    // nearly all the time kept a pause out for seconds.
+    if live {
+        let pad = appsink.static_pad("sink").ok_or("appsink has no sink pad")?;
+        let (tx, closing) = (writer_tx.clone(), Arc::clone(&sink_closing));
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            match wait_for_backlog(&tx, LIVE_WRITER_BACKLOG, &closing) {
+                Ok(()) => gst::PadProbeReturn::Ok,
+                Err(_) => gst::PadProbeReturn::Drop,
+            }
+        });
+    }
+
     // Appsink callback: extract PCM and forward to ALSA writer
     let chunk_gen = Arc::clone(&writer_gen);
     appsink.set_callbacks(
@@ -4610,9 +4668,6 @@ fn build_appsink_pipeline(
                 let data = map.as_slice().to_vec();
                 let generation = chunk_gen.load(Ordering::Acquire);
 
-                if live {
-                    wait_for_backlog(&writer_tx, LIVE_WRITER_BACKLOG, &sink_closing)?;
-                }
                 send_chunk(
                     &writer_tx,
                     AudioChunk {
@@ -5288,6 +5343,103 @@ mod proxy_source_tests {
 
         assert!(level >= WANT, "queue2 held only {level} bytes");
         assert_eq!(max_bytes, STREAM_BUFFER_SIZE_BYTES as u32);
+    }
+
+    /// A loopback stream that never ends, like Spotify's.
+    fn serve_live() -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for mut c in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let _ = c.read(&mut [0u8; 4096]);
+                    let mut head = b"HTTP/1.1 200 OK\r\nContent-Type: audio/x-wav\r\n\r\n\
+                        RIFF\xff\xff\xff\xffWAVEfmt \x10\0\0\0\x01\0\x02\0"
+                        .to_vec();
+                    head.extend(44_100u32.to_le_bytes());
+                    head.extend((44_100u32 * 6).to_le_bytes());
+                    head.extend(b"\x06\0\x18\0data\xff\xff\xff\xff");
+                    let mut ok = c.write_all(&head);
+                    while ok.is_ok() {
+                        ok = c.write_all(&[0u8; 6 * 1024]);
+                    }
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}/token{LIVE_STREAM_SUFFIX}")
+    }
+
+    #[test]
+    fn a_live_stream_pauses_at_once_while_the_card_is_full() {
+        let _ = gst::init();
+        let (tx, rx) = crossbeam_channel::bounded::<WriterCommand>(256);
+        let closing = Arc::new(AtomicBool::new(false));
+        let fmt = PcmFormat {
+            sample_rate: 44_100,
+            channels: 2,
+            gst_format: "S32LE".into(),
+            bytes_per_sample: 4,
+        };
+        let (pipe, _, _) = build_appsink_pipeline(
+            &serve_live(),
+            false,
+            Route::NoProxy,
+            true,
+            true,
+            tx,
+            Arc::default(),
+            Arc::clone(&closing),
+            &fmt,
+            &["S32LE"],
+            &[44_100],
+            Arc::default(),
+            Arc::default(),
+        )
+        .expect("pipeline");
+        // The card: takes three chunks per 50 ms period, all at once.
+        let done = Arc::new(AtomicBool::new(false));
+        let card = std::thread::spawn({
+            let done = Arc::clone(&done);
+            move || {
+                while !done.load(Ordering::Acquire) {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    for _ in 0..3 {
+                        let _ = rx.try_recv();
+                    }
+                }
+            }
+        });
+        let mut slowest = std::time::Duration::ZERO;
+        for _ in 0..8 {
+            pipe.set_state(gst::State::Playing).expect("play");
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let t = std::time::Instant::now();
+            pipe.set_state(gst::State::Paused).expect("pause");
+            slowest = slowest.max(t.elapsed());
+        }
+        closing.store(true, Ordering::Release);
+        pipe.set_state(gst::State::Null).ok();
+        done.store(true, Ordering::Release);
+        card.join().expect("card");
+        assert!(slowest.as_millis() < 100, "a pause took {slowest:?}");
+    }
+
+    #[test]
+    fn only_a_live_stream_waits_without_limit() {
+        let _ = gst::init();
+        let source_timeout = |path: &str| {
+            let port = serve_once_per_connection(Vec::new());
+            let udb = make_stream_decodebin(&format!("http://127.0.0.1:{port}{path}"))
+                .expect("stream decodebin");
+            udb.set_state(gst::State::Paused).ok();
+            let source = udb.property::<gst::Element>("source");
+            let timeout = source.property_value("timeout").transform::<String>();
+            udb.set_state(gst::State::Null).ok();
+            timeout.expect("a number").get::<String>().expect("text")
+        };
+        assert_eq!(source_timeout("/token/live.wav"), "0");
+        assert_ne!(source_timeout("/track.flac"), "0");
     }
 
     fn test_chunk(generation: u64) -> AudioChunk {

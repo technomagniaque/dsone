@@ -104,13 +104,14 @@ describe("spotifyStreamInfo", () => {
         quality: { tier, bitDepth },
       });
     expect(q("lossless", 24)).toMatchObject({
-      codec: "FLAC",
       bitDepth: 24,
       sampleRate: 44100,
       audioQuality: "HI_RES_LOSSLESS",
     });
     expect(q("lossless", 16).audioQuality).toBe("LOSSLESS");
     expect(q("very_high", null)).toMatchObject({ audioQuality: "HIGH" });
+    // Soloist names no codec, and hands over decoded samples.
+    expect(q("lossless", 24).codec).toBeUndefined();
     expect(q("very_high", null).codec).toBeUndefined();
     expect(q("unknown", null).audioQuality).toBeUndefined();
   });
