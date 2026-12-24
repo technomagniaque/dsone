@@ -66,6 +66,11 @@ uuid = { version = "1", features = ["v4"] }
 blowfish = "0.9"
 cbc = "0.1"
 
+[features]
+# Spotify through Soloist. Off by default: Spotify's terms do not allow a
+# published build that also plays other services.
+spotify = ["dep:pipewire", "dep:libspa"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "=2.0.2", features = ["v2_2"] }
 gtk = "0.18"
@@ -80,8 +85,8 @@ wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 gdkwayland-sys = "0.18"
 # Virtual sound card that receives Spotify Soloist's audio.
-pipewire = { version = "0.10", features = ["v0_3_49"] }
-libspa = "0.10"
+pipewire = { version = "0.10", features = ["v0_3_49"], optional = true }
+libspa = { version = "0.10", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

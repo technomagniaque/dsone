@@ -107,6 +107,10 @@ jobs:
         run: pnpm build
 
       - name: Run tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --features spotify
         env:
           RUST_BACKTRACE: "1"
+
+      # What is published: Spotify left out.
+      - name: Run tests without Spotify
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked

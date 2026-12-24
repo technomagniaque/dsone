@@ -8,8 +8,16 @@
 //! Isolation: everything about Spotify lives in `services/spotify/`. Nothing
 //! here reads or writes another service's session, settings or queue, and
 //! Spotify's queue stays inside Soloist.
+//!
+//! Left out unless built with the `spotify` feature: Spotify's terms do not
+//! allow a published build that also plays other services. The state then says
+//! `supported: false`, the interface shows nothing of it, and nothing starts.
+#![cfg_attr(
+    not(all(target_os = "linux", feature = "spotify")),
+    allow(dead_code, unused_imports, unused_variables)
+)]
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "spotify"))]
 mod bridge;
 mod gate;
 mod protocol;
@@ -37,11 +45,14 @@ use soloist::Paths;
 use crate::crypto::Crypto;
 use crate::proxy_http::ProxiedHttp;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "spotify"))]
 use bridge::{Bridge, BridgeStats};
 
+const ABSENT: &str = "Spotify is not part of this build";
+const SUPPORTED: bool = cfg!(all(target_os = "linux", feature = "spotify"));
+
 /// PipeWire name of the virtual sound card.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "spotify"))]
 const NODE: &str = "dsone-spotify";
 
 /// A reported position this far from the expected one is a jump, not drift.
@@ -206,6 +217,7 @@ impl Session {
 struct Inner {
     /// Asked to run, and not to stop since.
     wanted: bool,
+    restarts: Restarts,
     state: SpotifyState,
     session: Session,
     config: Config,
@@ -267,7 +279,7 @@ impl SpotifyEngine {
         };
         {
             let mut i = lock(&engine.inner);
-            i.state.supported = cfg!(target_os = "linux");
+            i.state.supported = SUPPORTED;
             i.state.device_name = config.device_name.clone();
             i.state.enabled = config.enabled;
             i.config = config;
@@ -308,6 +320,9 @@ impl SpotifyEngine {
 
     /// Downloads or updates Soloist from Spotify.
     pub async fn install(&self) -> Result<(), String> {
+        if !SUPPORTED {
+            return Err(ABSENT.into());
+        }
         self.stop().await;
         let version = soloist::install(&self.paths, &self.http).await?;
         self.update(|i| {
@@ -323,6 +338,9 @@ impl SpotifyEngine {
     }
 
     pub async fn save_key(&self, key: &str) -> Result<(), String> {
+        if !SUPPORTED {
+            return Err(ABSENT.into());
+        }
         // Soloist wants no other instance on its folder during the setup.
         self.stop().await;
         soloist::save_key(&self.paths, key).await?;
@@ -339,7 +357,7 @@ impl SpotifyEngine {
     /// started. `enabled` alone is true before Spotify was ever set up.
     pub fn is_ready_to_play(&self) -> bool {
         let i = lock(&self.inner);
-        i.config.enabled && self.idle_phase(&i.config) == Phase::Stopped
+        SUPPORTED && i.config.enabled && self.idle_phase(&i.config) == Phase::Stopped
     }
 
     pub async fn set_enabled(&self, enabled: bool) -> Result<(), String> {
@@ -355,8 +373,11 @@ impl SpotifyEngine {
     }
 
     /// Starts with dsone, when the user set Spotify up, then brings it back each
-    /// time it stops by accident. Never returns.
+    /// time it stops by accident.
     pub async fn autostart(&self) {
+        if !SUPPORTED {
+            return;
+        }
         let (enabled, phase) = {
             let i = lock(&self.inner);
             (i.config.enabled, i.state.phase)
@@ -375,14 +396,12 @@ impl SpotifyEngine {
     }
 
     async fn keep_running(&self) {
-        let mut restarts = Restarts::default();
-        let mut up_since: Option<Instant> = None;
         loop {
             self.lost.notified().await;
-            restarts.stopped(up_since.map_or(Duration::ZERO, |t| t.elapsed()));
-            up_since = None;
+            lock(&self.inner).restarts.stopped(Instant::now());
             while self.may_restart() {
-                let Some(wait) = restarts.next_wait() else {
+                let wait = lock(&self.inner).restarts.next_wait();
+                let Some(wait) = wait else {
                     log::warn!("[spotify] still not running: left stopped");
                     break;
                 };
@@ -390,7 +409,6 @@ impl SpotifyEngine {
                 match self.start_if_wanted().await {
                     Ok(()) => {
                         log::info!("[spotify] running again");
-                        up_since = Some(Instant::now());
                         break;
                     }
                     Err(e) => log::warn!("[spotify] not started again: {e}"),
@@ -406,16 +424,20 @@ impl SpotifyEngine {
     }
 
     pub async fn start(&self) -> Result<(), String> {
-        lock(&self.inner).wanted = true;
+        {
+            let mut i = lock(&self.inner);
+            i.wanted = true;
+            i.restarts.asked();
+        }
         self.start_if_wanted().await
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", feature = "spotify")))]
     async fn start_if_wanted(&self) -> Result<(), String> {
-        Err("Spotify needs PipeWire, on Linux".into())
+        Err(ABSENT.into())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "spotify"))]
     async fn start_if_wanted(&self) -> Result<(), String> {
         let mut running = self.running.lock().await;
         if running.as_ref().is_some_and(|r| !r.task.is_finished()) {
@@ -440,6 +462,7 @@ impl SpotifyEngine {
         match self.launch(&name).await {
             Ok(r) => {
                 *running = Some(r);
+                lock(&self.inner).restarts.started(Instant::now());
                 Ok(())
             }
             Err(e) => {
@@ -452,7 +475,7 @@ impl SpotifyEngine {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "spotify"))]
     async fn launch(&self, name: &str) -> Result<Running, String> {
         self.gate.reset();
         let gate = Arc::clone(&self.gate);
@@ -696,7 +719,7 @@ struct Link {
     commands: mpsc::UnboundedSender<String>,
     cancel: CancellationToken,
     url: String,
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "spotify"))]
     bridge: Bridge,
 }
 
@@ -730,11 +753,11 @@ async fn supervise(
             message = link.socket.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     let track = react(&text, &inner, &*host, &link.url, &link.commands, &gate).await;
-                    #[cfg(target_os = "linux")]
+                    #[cfg(all(target_os = "linux", feature = "spotify"))]
                     if track {
                         link.bridge.reset_stats();
                     }
-                    #[cfg(not(target_os = "linux"))]
+                    #[cfg(not(all(target_os = "linux", feature = "spotify")))]
                     let _ = track;
                 }
                 Some(Ok(_)) => {}
@@ -750,7 +773,7 @@ async fn supervise(
                 },
             },
             _ = tick.tick() => {
-                #[cfg(target_os = "linux")]
+                #[cfg(all(target_os = "linux", feature = "spotify"))]
                 {
                     if link.bridge.is_dead() {
                         break Some("PipeWire stopped".into());
@@ -782,7 +805,7 @@ async fn supervise(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "spotify"))]
 fn report_quality(state: &mut SpotifyState, stats: BridgeStats) {
     // A quarter of a second, so the silence at the start decides nothing.
     state.exact = (stats.frames > u64::from(bridge::RATE / 4)).then_some(stats.inexact_frames == 0);
@@ -910,7 +933,7 @@ mod tests {
         assert!(!engine.is_ready_to_play());
 
         lock(&engine.inner).config.key_saved = true;
-        assert!(engine.is_ready_to_play());
+        assert_eq!(engine.is_ready_to_play(), SUPPORTED);
 
         lock(&engine.inner).config.enabled = false;
         assert!(!engine.is_ready_to_play());
@@ -1082,6 +1105,31 @@ mod tests {
         assert_eq!(exit(10 << 8), soloist::Failure::Expired.to_string());
         assert_eq!(exit(3 << 8), "Soloist stopped (code 3)");
         assert_eq!(exit(9), "Soloist stopped");
+    }
+
+    #[tokio::test]
+    async fn starting_it_again_gives_all_the_tries_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        while lock(&e.inner).restarts.next_wait().is_some() {}
+        let _ = e.start().await;
+        assert!(lock(&e.inner).restarts.next_wait().is_some());
+    }
+
+    #[cfg(not(feature = "spotify"))]
+    #[tokio::test]
+    async fn left_out_of_the_build_it_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        e.paths.prepare().unwrap();
+        std::fs::write(e.paths.binary(), "#!/bin/sh").unwrap();
+        lock(&e.inner).config.key_saved = true;
+        assert!(!e.state().supported && !e.is_ready_to_play());
+        e.autostart().await;
+        for done in [e.start().await, e.install().await, e.save_key("k").await] {
+            assert_eq!(done, Err(ABSENT.to_string()));
+        }
+        assert!(e.state().version.is_none());
     }
 
     #[tokio::test]
