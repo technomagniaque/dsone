@@ -70,3 +70,6 @@ flatpak/repo/
 .flatpak-builder/
 flatpak_app/
 *.flatpak
+
+# Python caches of the test benches
+__pycache__/
