@@ -1,9 +1,21 @@
-// Syncs the version from package.json → tauri.conf.json + Cargo.toml.
+// Syncs the version from package.json → tauri.conf.json, Cargo.toml, PKGBUILD.
 // Runs automatically via the npm "version" lifecycle hook.
 
 import { readFileSync, writeFileSync } from "fs";
 
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+
+// metainfo.xml keeps the history: its new entry is written by hand, first.
+const metainfo = readFileSync(
+  "data/io.github.technomagniaque.dsone.metainfo.xml",
+  "utf8"
+);
+if (metainfo.match(/<release version="([^"]+)"/)?.[1] !== version) {
+  console.error(
+    `Add a dated <release version="${version}"> entry that says what changed, at the top of metainfo.xml, then run this again.`
+  );
+  process.exit(1);
+}
 
 // tauri.conf.json
 const tauri = readFileSync("src-tauri/tauri.conf.json", "utf8");
@@ -19,20 +31,6 @@ writeFileSync(
   cargo.replace(/^version = "[^"]+"/m, `version = "${version}"`)
 );
 
-// metainfo.xml (release version + date)
-const metainfo = readFileSync(
-  "data/io.github.technomagniaque.dsone.metainfo.xml",
-  "utf8"
-);
-const today = new Date().toISOString().slice(0, 10);
-writeFileSync(
-  "data/io.github.technomagniaque.dsone.metainfo.xml",
-  metainfo.replace(
-    /<release version="[^"]+" date="[^"]+">/,
-    `<release version="${version}" date="${today}">`
-  )
-);
-
 // PKGBUILD
 try {
   const pkgbuild = readFileSync("build-scripts/build/PKGBUILD", "utf8");
@@ -41,12 +39,12 @@ try {
     pkgbuild.replace(/^pkgver=.+$/m, `pkgver=${version}`)
   );
   console.log(
-    `Synced version ${version} → tauri.conf.json, Cargo.toml, metainfo.xml, PKGBUILD`
+    `Synced version ${version} → tauri.conf.json, Cargo.toml, PKGBUILD`
   );
 } catch (e) {
   if (e.code !== "ENOENT") throw e;
   console.log(
-    `Synced version ${version} → tauri.conf.json, Cargo.toml, metainfo.xml`
+    `Synced version ${version} → tauri.conf.json, Cargo.toml`
   );
   console.warn("PKGBUILD not found, skipping");
 }
