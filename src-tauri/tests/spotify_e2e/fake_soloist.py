@@ -46,6 +46,8 @@ class Player:
         self.shuffle, self.repeat = False, "off"
         self.signed_in = not os.environ.get("FAKE_SIGNED_OUT")
         self.anchor, self.since = 0.0, time.time()
+        self.quality = {"tier": "lossless", "source_bit_depth": 24}
+        self.item = None
 
     def position(self):
         moving = time.time() - self.since if self.status == "playing" else 0
@@ -62,8 +64,8 @@ class Player:
         return {
             "type": "playback_state",
             "status": self.status,
-            "audio_quality": {"tier": "lossless", "source_bit_depth": 24},
-            "item": track_entity(self.track),
+            "audio_quality": self.quality,
+            "item": self.item or track_entity(self.track),
             "context": track_entity(self.track)["decorations"]["parent"]["entity"],
             "position": self.anchor_message(),
             "volume": self.volume,
@@ -137,6 +139,11 @@ class Player:
             self.repeat = "context" if m["enabled"] else "off"
         elif name == "set_repeat_track":
             self.repeat = "track" if m["enabled"] else "off"
+        elif name == "test_show":  # Not a real command: what the bench wants reported.
+            self.quality = m.get("quality", self.quality)
+            self.item = m.get("item")
+            await self.send({"type": "track_changed", "item": self.item or track_entity(self.track)})
+            await self.send(self.state())
         elif name == "get_state":
             await self.send(self.state())
         else:
@@ -170,7 +177,11 @@ class Player:
     async def follow(self):
         """The sound moved on to the next track by itself."""
         while line := await self.sound.stdout.readline():
-            self.track = int(line.split()[1])
+            kind, number = line.split()
+            if kind == b"P":
+                log({"played": int(number), "track": self.track})
+                continue
+            self.track = int(number)
             self.move(0.0)
             await self.send({"type": "track_changed", "item": track_entity(self.track)})
             await self.send(self.state())

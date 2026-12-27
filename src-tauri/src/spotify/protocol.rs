@@ -157,7 +157,23 @@ impl Playback {
         let next = item(v);
         let changed = next.as_ref().map(|i| &i.uri) != self.item.as_ref().map(|i| &i.uri);
         self.item = next;
+        if changed {
+            // The level seldom changes between tracks; the bit depth does.
+            self.quality.bit_depth = None;
+        }
         changed
+    }
+
+    /// Soloist reports the quality in its full state only, sometimes before it
+    /// knows the bit depth.
+    pub fn lacks_quality(&self) -> bool {
+        self.status.is_running()
+            && self.item.is_some()
+            && match self.quality.tier.as_str() {
+                "unknown" => true,
+                "lossless" => self.quality.bit_depth.is_none(),
+                _ => false,
+            }
     }
 
     fn set_position(&mut self, v: &Value) {
@@ -356,6 +372,28 @@ mod tests {
         let c = p.apply(&state("playing"));
         assert!(!c.track);
         assert_eq!(c.volume, None);
+    }
+
+    #[test]
+    fn a_new_track_does_not_keep_the_bit_depth_of_the_last_one() {
+        let mut p = Playback::default();
+        assert!(!p.lacks_quality());
+        p.apply(&state("playing"));
+        assert!(!p.lacks_quality());
+        let mut next = entity();
+        next["uri"] = json!("spotify:track:another");
+        p.apply(&json!({"type": "track_changed", "item": next}).to_string());
+        assert_eq!(
+            (p.quality.tier.as_str(), p.quality.bit_depth),
+            ("lossless", None)
+        );
+        assert!(p.lacks_quality());
+        let mut s: Value = serde_json::from_str(&state("playing")).unwrap();
+        s["item"] = next;
+        s["audio_quality"]["source_bit_depth"] = json!(16);
+        p.apply(&s.to_string());
+        assert_eq!(p.quality.bit_depth, Some(16));
+        assert!(!p.lacks_quality());
     }
 
     #[test]

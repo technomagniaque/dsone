@@ -108,12 +108,57 @@ def one_buffer(bench, card, ms):
     return result
 
 
+def from_the_app(bench, card, times=1):
+    """Jumps made in the Spotify app: from Soloist's report to the sound."""
+    # What the phone sends, `left` jumps before the last; where the last one lands.
+    out = {}
+    for name, jump, at in [
+        ("restart", lambda left: bench.phone("seek", position_ms=left * 9000), 0),
+        ("middle", lambda left: bench.phone("seek", position_ms=90_000 + left * 9000), 90 * RATE),
+        ("next", lambda left: bench.phone("skip_next"), 0),
+        ("previous", lambda left: bench.phone("skip_prev"), 0),
+    ]:
+        rows = []
+        for k in range(5):
+            time.sleep(2.3 + 0.13 * k)
+            mark = card.total()
+            for left in reversed(range(times)):
+                jump(left)
+                time.sleep(0.25 if times > 1 else 0.05)
+            done = [e for e in bench.soloist_log() if "heard" in e][-1]
+            new = lambda p: p[2] == done["heard"] and 0 <= p[3] - at < RATE // 2 and p[1] > 200
+            p = wait_for("the new sound", lambda: next(
+                (p for p in reversed(card.pieces(mark))
+                 if new(p) and (card.time_of(p[0]) or 0) > done["t"]), None), 15, 0.1)
+            rows.append({"after_report_ms": round((card.time_of(p[0]) - done["t"]) * 1000),
+                         "missing_ms": round((p[3] - at) * 1000 / RATE)})
+        out[name] = summary(rows)
+    return out
+
+
+def watch(bench, card, minutes):
+    """Soloist must keep the pace of the card, and never run ahead of it."""
+    end = now() + minutes * 60
+    seen = []
+    while now() < end:
+        time.sleep(min(5, max(0, end - now())))
+        if a := bench.ahead(card):
+            seen.append((now(), *a))
+    seen = seen[1:] if len(seen) > 2 else seen
+    rises = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(seen, seen[1:]) if b[1] > a[1]]
+    return {
+        "ahead_s": [round(f(a for _, _, a in seen), 2) for f in (min, max)],
+        "track_time_per_second": round(sum(r[1] for r in rises) / sum(r[0] for r in rises), 3)
+        if rises else None,
+    }
+
+
 def endurance(bench, card, minutes):
     bench.exclusive(500)
     bench.call("spotify_play", uri=URI + "050")
     mark = card.total()
     playing(bench, card)
-    time.sleep(minutes * 60)
+    pace = watch(bench, card, minutes)
     pieces = card.pieces(mark)
     good = [p for p in pieces if p[2] >= 50]
     # Track changes on their own must be sample-exact too.
@@ -121,6 +166,7 @@ def endurance(bench, card, minutes):
                  for a, b in zip(good, good[1:]))
     state = bench.spotify()
     return {
+        **pace,
         "minutes": round(sum(p[1] for p in good) / RATE / 60, 2),
         "tracks": len(good),
         "broken_frames": sum(p[1] for p in pieces if p[2] == -2),
@@ -137,10 +183,11 @@ def desktop_endurance(bench, card, minutes):
     """Losses on the desktop's output: every frame is there, once."""
     bench.call("spotify_play", uri=URI + "050")
     mark = card.total()
-    time.sleep(minutes * 60)
+    pace = watch(bench, card, minutes)
     pieces = card.pieces(mark)
     good = [p for p in pieces if p[2] >= 50]
     return {
+        **pace,
         "minutes": round(sum(p[1] for p in good) / RATE / 60, 2),
         "holes": sum(not (b[0] == a[0] + a[1] and (b[2], b[3]) in
                           ((a[2], a[3] + a[1]), (a[2] + 1, 0)))
@@ -161,6 +208,8 @@ def main():
     a.add_argument("--desktop", action="store_true", help="the normal output, not the card")
     a.add_argument("--skip-ms", default="0")
     a.add_argument("--track-seconds", default="1200")
+    a.add_argument("--load", type=int, default=0, help="busy processes during --minutes")
+    a.add_argument("--remote", action="store_true", help="jumps made in the Spotify app")
     o = a.parse_args()
     bench = Bench(o.binary, o.folder, card=o.card, rate=RATE if o.desktop else 48000, env={
         "FAKE_SKIP_MS": o.skip_ms, "FAKE_TRACK_SECONDS": o.track_seconds})
@@ -177,6 +226,16 @@ def main():
         for ms in filter(None, o.buffers.split(",")):
             results["delays"].append(one_buffer(bench, card, int(ms)))
             print(json.dumps(results["delays"][-1]), flush=True)
+        if o.remote:
+            if not o.desktop:
+                bench.exclusive(500)
+            bench.call("spotify_play", uri=URI + "010")
+            playing(bench, card)
+            for times in (1, 5):
+                results[f"remote_x{times}"] = from_the_app(bench, card, times)
+                print(f"remote_x{times}", json.dumps(results[f"remote_x{times}"]), flush=True)
+        for _ in range(o.load if o.minutes else 0):
+            bench.spawn("load", "sh", "-c", "while :; do :; done")
         if o.minutes:
             results["endurance"] = (desktop_endurance if o.desktop else endurance)(bench, card, o.minutes)
             print(json.dumps(results["endurance"]), flush=True)

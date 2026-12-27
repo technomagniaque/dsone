@@ -287,7 +287,7 @@ export default function AudioOutputTab() {
           title="ALSA buffer"
           subtitle={`Larger buffers survive system load better; smaller ones react faster.${
             withSpotify
-              ? " For Spotify, dsone fills at most 150 ms of it (or two periods, if longer), so that jumps made in the Spotify app are heard at once."
+              ? " For Spotify, dsone fills at most 120 ms of it (or two periods, if longer), so that jumps made in the Spotify app are heard at once."
               : ""
           }`}
           disabled={!exclusiveMode}

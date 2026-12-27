@@ -58,6 +58,8 @@ const NODE: &str = "dsone-spotify";
 
 /// A reported position this far from the expected one is a jump, not drift.
 const JUMP_MS: u64 = 150;
+/// Once a second for each track, until Soloist gives its quality.
+const QUALITY_TRIES: u32 = 20;
 
 /// What the engine asks of the rest of dsone. A trait so the logic can be
 /// tested without a window, a sound card or PipeWire.
@@ -795,6 +797,7 @@ async fn supervise(
     lost: Arc<Notify>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut quality_asked = 0;
     let error = loop {
         tokio::select! {
             () = link.cancel.cancelled() => break None,
@@ -807,12 +810,11 @@ async fn supervise(
             message = link.socket.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     let track = react(&text, &inner, &*host, &link.url, &link.commands, &gate).await;
-                    #[cfg(all(target_os = "linux", feature = "spotify"))]
                     if track {
+                        quality_asked = 0;
+                        #[cfg(all(target_os = "linux", feature = "spotify"))]
                         link.bridge.reset_stats();
                     }
-                    #[cfg(not(all(target_os = "linux", feature = "spotify")))]
-                    let _ = track;
                 }
                 Some(Ok(_)) => {}
                 // Usually Soloist going away: let `wait` say why.
@@ -827,6 +829,10 @@ async fn supervise(
                 },
             },
             _ = tick.tick() => {
+                if quality_asked < QUALITY_TRIES && lock(&inner).state.playback.lacks_quality() {
+                    quality_asked += 1;
+                    let _ = link.commands.send(command("get_state", json!({})));
+                }
                 #[cfg(all(target_os = "linux", feature = "spotify"))]
                 {
                     if link.bridge.is_dead() {
