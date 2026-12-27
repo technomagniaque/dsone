@@ -329,10 +329,9 @@ pub fn set_deezer_quality(state: State<'_, AppState>, quality: String) -> Result
     let q = Quality::parse(&quality)
         .ok_or_else(|| SoneError::Parse(format!("invalid deezer quality: {quality}")))?;
     state.deezer.set_quality(q);
-    let mut settings = state.load_settings().unwrap_or_default();
-    settings.deezer_quality = q.as_str().to_string();
-    state.save_settings(&settings)?;
-    Ok(())
+    state
+        .storage
+        .update_settings(|s| s.deezer_quality = q.as_str().to_string())
 }
 
 // ---------------------------------------------------------------------------

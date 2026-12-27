@@ -32,7 +32,11 @@ import { useDeezer } from "./useDeezer";
 import type { TrackPage } from "../lib/trackSources";
 import type { Provider as Service, Track } from "../types";
 import { userNameAtom, currentUserAvatarAtom } from "../atoms/auth";
-import { favoriteAlbumIdsAtom, favoriteMixIdsAtom } from "../atoms/favorites";
+import {
+  favoriteAlbumIdsAtom,
+  favoriteMixIdsAtom,
+  favoriteVideoIdsAtom,
+} from "../atoms/favorites";
 import { currentViewAtom } from "../atoms/navigation";
 import { allFoldersFetchedAtom } from "../atoms/playlists";
 
@@ -47,6 +51,7 @@ describe("useAuth logout", () => {
     store.set(currentUserAvatarAtom, "https://img/avatar.jpg");
     store.set(favoriteAlbumIdsAtom, new Set([1, 2, 3]));
     store.set(favoriteMixIdsAtom, new Set(["m1"]));
+    store.set(favoriteVideoIdsAtom, new Set([4]));
     store.set(currentViewAtom, { type: "playlist", id: "p1" } as never);
     store.set(allFoldersFetchedAtom, true);
     localStorage.setItem(
@@ -67,6 +72,7 @@ describe("useAuth logout", () => {
     expect(store.get(currentUserAvatarAtom)).toBeNull();
     expect(store.get(favoriteAlbumIdsAtom).size).toBe(0);
     expect(store.get(favoriteMixIdsAtom).size).toBe(0);
+    expect(store.get(favoriteVideoIdsAtom).size).toBe(0);
     expect(store.get(currentViewAtom)).toEqual({ type: "home" });
     expect(store.get(allFoldersFetchedAtom)).toBe(false);
     expect(localStorage.getItem("sone.svc.tidal.search-history")).toBe("[]");

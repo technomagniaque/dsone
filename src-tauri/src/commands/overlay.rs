@@ -115,7 +115,9 @@ pub async fn overlay_set_enabled(
     } else {
         stop_server(&state).await;
     }
-    state.save_settings(&settings)?;
+    state
+        .storage
+        .update_settings(|s| s.overlay_enabled = enabled)?;
 
     overlay_get_connection_info(state).await
 }
@@ -141,7 +143,7 @@ pub async fn overlay_set_port(
         let _ = restart_server(&state, &old_settings, false).await;
         return Err(e);
     }
-    state.save_settings(&settings)?;
+    state.storage.update_settings(|s| s.overlay_port = port)?;
 
     overlay_get_connection_info(state).await
 }
@@ -169,7 +171,9 @@ pub async fn overlay_set_host(
         let _ = restart_server(&state, &old_settings, false).await;
         return Err(e);
     }
-    state.save_settings(&settings)?;
+    state
+        .storage
+        .update_settings(|s| s.overlay_host = settings.overlay_host)?;
 
     overlay_get_connection_info(state).await
 }
