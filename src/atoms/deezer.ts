@@ -59,4 +59,11 @@ export const deezerBrowserLoginAtom = atom<DeezerBrowserLogin>({
 });
 /** Bumped after a Deezer playlist is created or changed, so lists refetch. */
 export const deezerPlaylistsVersionAtom = atom(0);
+/** When each Deezer playlist was last played in dsone (id → ms). Deezer gives
+ *  no such date, so plays made in its other apps are not known here.
+ *  `getOnInit`: it is written without being mounted, and must not start from
+ *  an empty record then. */
+export const deezerPlaylistPlayedAtAtom = atomWithStorage<
+  Record<string, number>
+>("sone.deezer-playlist-played-at.v1", {}, undefined, { getOnInit: true });
 export const deezerQualityAtom = atom<DeezerQuality>("FLAC");

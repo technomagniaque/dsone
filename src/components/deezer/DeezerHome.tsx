@@ -17,6 +17,7 @@ import {
   type DeezerArtist,
 } from "../../api/deezer";
 import { useNavigation } from "../../hooks/useNavigation";
+import { useDeezerPlaylistSort } from "../../hooks/useDeezerPlaylistSort";
 import { usePlaySource } from "../../hooks/usePlaySource";
 import { useDeezerMediaPlay } from "../../hooks/useDeezerMediaPlay";
 import { useDeezerQueueSyncActions } from "../../hooks/useDeezerQueueSync";
@@ -37,6 +38,7 @@ import { CreatePlaylistModal } from "../AddToPlaylistMenu";
 import MediaCard from "../MediaCard";
 import MediaGrid, { MediaGridSkeleton } from "../MediaGrid";
 import PageContainer from "../PageContainer";
+import SortDropdown from "../SortDropdown";
 import TidalImage from "../TidalImage";
 import TrackList from "../TrackList";
 import { DeezerCollectionTile } from "./DeezerTracksView";
@@ -62,7 +64,8 @@ export default function DeezerHome() {
   const playDeezerMedia = useDeezerMediaPlay();
   const { pullNow } = useDeezerQueueSyncActions();
   const { showToast } = useToast();
-  const [playlists, setPlaylists] = useState<Playlist[] | null>(null);
+  const [loadedPlaylists, setPlaylists] = useState<Playlist[] | null>(null);
+  const { playlists, sort, setSort } = useDeezerPlaylistSort(loadedPlaylists);
   const [albums, setAlbums] = useState<AlbumDetail[] | null>(null);
   const [artists, setArtists] = useState<DeezerArtist[] | null>(null);
   const [historyTracks, setHistoryTracks] = useState<Track[]>([]);
@@ -304,6 +307,13 @@ export default function DeezerHome() {
                     ? "Show less"
                     : "Show more"}
                 </button>
+              )}
+              {playlists && playlists.length > 1 && (
+                <SortDropdown
+                  libraryType="deezerPlaylists"
+                  currentSort={sort}
+                  onSortChange={setSort}
+                />
               )}
               <button
                 onClick={() => setCreateOpen(true)}

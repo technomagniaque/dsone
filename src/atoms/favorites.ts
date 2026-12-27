@@ -24,6 +24,10 @@ export const playlistSortAtom = makeSortAtom(
   "sone.playlistSort.v1",
   "DATE_UPDATED",
 );
+export const deezerPlaylistSortAtom = makeSortAtom(
+  "sone.deezerPlaylistSort.v1",
+  "DATE_UPDATED",
+);
 
 export const trackSortPrefsAtom = atomWithStorage<Record<string, SortOrder>>(
   "sone.trackSortPrefs.v1",

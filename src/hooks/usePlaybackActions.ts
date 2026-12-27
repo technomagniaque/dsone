@@ -78,6 +78,7 @@ import {
   retryAfterSecs,
 } from "../lib/trackAvailability";
 import { getProxyBlockedReason } from "../lib/errorUtils";
+import { recordDeezerPlaylistPlay } from "../lib/deezerPlaylistSort";
 import {
   blockedMessage,
   contentBlockReason,
@@ -424,6 +425,7 @@ export function usePlaybackActions() {
         store.set(consecutiveFailCountAtom, 0);
         // Playback confirmed — release the load gate and anchor from 0.
         markPlaybackLoading(false);
+        recordDeezerPlaylistPlay(store, stamped);
 
         // Notify backend for scrobbling & Deezer log.listen
         invoke("notify_track_started", {
@@ -548,6 +550,8 @@ export function usePlaybackActions() {
         store.set(streamInfoAtom, info);
         // Replay starts at 0; clears the load gate and re-emits to the miniplayer.
         notifySeek(0);
+
+        recordDeezerPlaylistPlay(store, track);
 
         // Notify backend so the replay is scrobbled & reported to Deezer
         invoke("notify_track_started", {
