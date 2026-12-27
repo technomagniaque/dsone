@@ -4,7 +4,7 @@ import { SORT_OPTIONS } from "../constants/sortOptions";
 import type { SortOrder } from "../atoms/favorites";
 
 interface SortDropdownProps {
-  libraryType: "playlists" | "albums" | "artists" | "mixes";
+  libraryType: keyof typeof SORT_OPTIONS;
   currentSort: SortOrder;
   onSortChange: (sort: SortOrder) => void;
   compact?: boolean;

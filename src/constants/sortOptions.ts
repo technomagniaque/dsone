@@ -1,10 +1,15 @@
 export const SORT_OPTIONS: Record<
-  "playlists" | "albums" | "artists" | "mixes",
+  "playlists" | "deezerPlaylists" | "albums" | "artists" | "mixes",
   { value: string; label: string }[]
 > = {
   playlists: [
     { value: "DATE", label: "Date added" },
     { value: "DATE_UPDATED", label: "Last updated" },
+    { value: "NAME", label: "Name" },
+  ],
+  deezerPlaylists: [
+    { value: "DATE_UPDATED", label: "Last modified" },
+    { value: "LAST_PLAYED", label: "Last played" },
     { value: "NAME", label: "Name" },
   ],
   albums: [

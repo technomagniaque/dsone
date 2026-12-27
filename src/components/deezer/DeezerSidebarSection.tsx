@@ -10,10 +10,12 @@ import {
   type DeezerArtist,
 } from "../../api/deezer";
 import { useNavigation } from "../../hooks/useNavigation";
+import { useDeezerPlaylistSort } from "../../hooks/useDeezerPlaylistSort";
 import { getTidalImageUrl, type AlbumDetail, type Playlist } from "../../types";
 import { CreatePlaylistModal } from "../AddToPlaylistMenu";
 import TidalImage from "../TidalImage";
 import SidebarSkeleton from "../SidebarSkeleton";
+import SortDropdown from "../SortDropdown";
 import { DeezerCollectionTile } from "./DeezerTracksView";
 
 interface DeezerSidebarSectionProps {
@@ -35,7 +37,8 @@ export default function DeezerSidebarSection({
   const { navigateTo, navigateToPlaylist, navigateToAlbum, navigateToArtist } =
     useNavigation();
   const [activeTab, setActiveTab] = useState<DeezerLibraryTab>("playlists");
-  const [playlists, setPlaylists] = useState<Playlist[] | null>(null);
+  const [loadedPlaylists, setPlaylists] = useState<Playlist[] | null>(null);
+  const { playlists, sort, setSort } = useDeezerPlaylistSort(loadedPlaylists);
   const [albums, setAlbums] = useState<AlbumDetail[] | null>(null);
   const [artists, setArtists] = useState<DeezerArtist[] | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -119,14 +122,24 @@ export default function DeezerSidebarSection({
           >
             Deezer
           </button>
-          <button
-            onClick={() => setCreateOpen(true)}
-            className="p-1 rounded-full text-th-text-faint hover:text-th-text-primary hover:bg-th-border-subtle transition-colors"
-            title="Create Deezer playlist"
-            aria-label="Create Deezer playlist"
-          >
-            <Plus size={14} />
-          </button>
+          <div className="flex items-center gap-1">
+            {activeTab === "playlists" && playlists !== null && (
+              <SortDropdown
+                libraryType="deezerPlaylists"
+                currentSort={sort}
+                onSortChange={setSort}
+                compact
+              />
+            )}
+            <button
+              onClick={() => setCreateOpen(true)}
+              className="p-1 rounded-full text-th-text-faint hover:text-th-text-primary hover:bg-th-border-subtle transition-colors"
+              title="Create Deezer playlist"
+              aria-label="Create Deezer playlist"
+            >
+              <Plus size={14} />
+            </button>
+          </div>
         </div>
       )}
 
