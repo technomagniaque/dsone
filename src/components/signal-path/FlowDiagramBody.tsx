@@ -76,7 +76,9 @@ export default function FlowDiagramBody({
   const isDeezerFlac = isDeezer(currentTrack) && sourceCodec === "FLAC";
   const sourceBits = isDeezerFlac
     ? (decodedBits ?? streamInfo?.bitDepth ?? null)
-    : (streamInfo?.bitDepth ?? decodedBits);
+    : streamInfo?.source
+      ? (streamInfo.bitDepth ?? null)
+      : (streamInfo?.bitDepth ?? decodedBits);
   const sourceRate = isDeezerFlac
     ? (sp?.decodedRate ?? streamInfo?.sampleRate ?? null)
     : (streamInfo?.sampleRate ?? sp?.decodedRate ?? null);
@@ -84,9 +86,12 @@ export default function FlowDiagramBody({
     isDeezerFlac && ((sourceBits ?? 0) > 16 || (sourceRate ?? 0) > 48_000)
       ? "HI_RES_LOSSLESS"
       : streamInfo?.audioQuality || currentTrack?.audioQuality || null;
+  // A source that names its level (Spotify) says itself whether it is lossy.
+  const source = streamInfo?.source;
   // MP3 / AAC sources are lossy before the first sample is decoded.
   const lossySource =
-    !!sourceCodec && ["MP3", "AAC", "MP4A", "HE-AAC"].includes(sourceCodec);
+    source?.lossy === true ||
+    (!!sourceCodec && ["MP3", "AAC", "MP4A", "HE-AAC"].includes(sourceCodec));
 
   const trackTitle = currentTrack?.title ?? null;
   // Prefer the full `artists` list when present (Tidal sets both, with `artist`
@@ -97,14 +102,16 @@ export default function FlowDiagramBody({
       ? currentTrack.artists.map((a) => a.name).join(", ")
       : currentTrack?.artist?.name) ?? null;
 
-  const sourceQualityLine = [
-    sourceCodec,
-    sourceBits && sourceRate
-      ? `${sourceBits}/${(sourceRate / 1000).toFixed(sourceRate % 1000 === 0 ? 0 : 1)}`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const sourceQualityLine =
+    source?.text ??
+    [
+      sourceCodec,
+      sourceBits && sourceRate
+        ? `${sourceBits}/${(sourceRate / 1000).toFixed(sourceRate % 1000 === 0 ? 0 : 1)}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
 
   const mixSource: {
     fmt: string | null;
@@ -130,8 +137,8 @@ export default function FlowDiagramBody({
     {
       title: sourceName,
       primary: "stream",
-      secondary: sourceQualityLine || "—",
-      tertiary: sourceQuality ?? null,
+      secondary: source?.name ?? (sourceQualityLine || "—"),
+      tertiary: source ? source.detail || null : sourceQuality,
     },
     {
       title: "DECODE",
@@ -169,24 +176,39 @@ export default function FlowDiagramBody({
   const cable0: CableSpec = lossySource
     ? {
         state: "lossy",
-        caption: `${sourceCodec} → PCM`,
+        caption: sourceCodec ? `${sourceCodec} → PCM` : "lossy source",
         alterations: [
           {
             state: "lossy",
             label: "LOSSY SOURCE",
-            detail: `${sourceCodec}${sourceQuality ? ` (${sourceQuality})` : ""}`,
+            detail:
+              source?.text ??
+              `${sourceCodec}${sourceQuality ? ` (${sourceQuality})` : ""}`,
             reason:
               "The stream itself is lossy-compressed — choose a lossless quality to get the original samples",
           },
         ],
       }
-    : {
-        state: "pristine",
-        caption: sourceCodec
-          ? `${sourceCodec} → PCM`
-          : "lossless decompression",
-        alterations: [],
-      };
+    : source?.lossy === null
+      ? {
+          state: "altered",
+          caption: "quality not reported",
+          alterations: [
+            {
+              state: "altered",
+              label: "SOURCE UNKNOWN",
+              detail: "Quality not reported",
+              reason: "The service did not say whether this stream is lossless",
+            },
+          ],
+        }
+      : {
+          state: "pristine",
+          caption: sourceCodec
+            ? `${sourceCodec} → PCM`
+            : "lossless decompression",
+          alterations: [],
+        };
 
   const cable1Alterations: Alteration[] = [];
   if (sp?.resampledFrom && sp?.resampledTo) {
@@ -506,7 +528,8 @@ export default function FlowDiagramBody({
   // paths (lossless zero-pad) still register as pristine even though the
   // alterations list contains a row for them.
   // A lossy source can never be pristine, however clean the path after it.
-  const isPristineVerdict = isPristine && !lossySource;
+  const isPristineVerdict =
+    isPristine && !lossySource && source?.lossy !== null;
 
   const cableColor = (s: CableState): string =>
     s === "pristine"
@@ -541,7 +564,7 @@ export default function FlowDiagramBody({
           </div>
           <div className="mt-1 flex items-center gap-2 text-[10px] font-mono text-th-text-faint">
             {sourceQualityLine && <span>{sourceQualityLine}</span>}
-            {sourceQuality && (
+            {sourceQuality && !source && (
               <>
                 <span className="text-th-text-faint/50">·</span>
                 <span>{sourceQuality}</span>

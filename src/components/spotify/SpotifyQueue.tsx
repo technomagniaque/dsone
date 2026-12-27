@@ -1,6 +1,7 @@
 import { useAtomValue } from "jotai";
 import { spotifyLink } from "../../api/spotify";
 import { spotifyStateAtom } from "../../atoms/spotify";
+import { spotifyArtists, spotifyTitle } from "../../lib/spotifySession";
 import { SpotifyLink } from "./catalog/parts";
 
 /** What Spotify plays next. The list belongs to Spotify: it is changed in its
@@ -32,10 +33,10 @@ export default function SpotifyQueue() {
             </span>
             <span className="flex-1 min-w-0">
               <span className="block text-[13px] text-th-text-primary truncate">
-                {t.name || "Unknown title"}
+                {spotifyTitle(t)}
               </span>
               <span className="block text-[12px] text-th-text-muted truncate">
-                {t.artists.map((a) => a.name).join(", ")}
+                {spotifyArtists(t)}
               </span>
             </span>
             <SpotifyLink entry={{ name: t.name, link: spotifyLink(t.uri) }} />

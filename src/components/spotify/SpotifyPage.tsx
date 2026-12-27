@@ -6,9 +6,14 @@ import { currentViewAtom } from "../../atoms/navigation";
 import { spotifyStateAtom } from "../../atoms/spotify";
 import { useToast } from "../../contexts/ToastContext";
 import { safeErrorMessage } from "../../lib/errorUtils";
-import { qualityLabel } from "../../lib/spotifySession";
+import {
+  qualityLabel,
+  spotifyArtists,
+  spotifyTitle,
+} from "../../lib/spotifySession";
 import PageContainer from "../PageContainer";
 import SpotifySetup from "./SpotifySetup";
+import SpotifyQualityTable from "./SpotifyQualityTable";
 import SpotifyQueue from "./SpotifyQueue";
 import SpotifyCatalog from "./catalog/SpotifyCatalog";
 import { SpotifyLink } from "./catalog/parts";
@@ -39,8 +44,9 @@ export default function SpotifyPage() {
         Spotify
       </h1>
       {!ready ? (
-        <div className="max-w-[600px]">
+        <div className="max-w-[600px] flex flex-col gap-8">
           <SpotifySetup />
+          <SpotifyQualityTable />
         </div>
       ) : (
         <div className="flex flex-col gap-8">
@@ -78,10 +84,10 @@ export default function SpotifyPage() {
               )}
               <div className="min-w-0">
                 <p className="text-[20px] font-bold text-th-text-primary truncate">
-                  {playback.item.name}
+                  {spotifyTitle(playback.item)}
                 </p>
                 <p className="text-[14px] text-th-text-secondary truncate">
-                  {playback.item.artists.map((a) => a.name).join(", ")}
+                  {spotifyArtists(playback.item)}
                 </p>
                 <p className="text-[12.5px] text-th-text-muted mt-2">
                   {qualityLabel(state)}
@@ -112,6 +118,7 @@ export default function SpotifyPage() {
               or paste a link above.
             </p>
           )}
+          <SpotifyQualityTable />
           <SpotifyCatalog />
           <SpotifyQueue />
         </div>
