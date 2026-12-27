@@ -1,5 +1,5 @@
 {
   "ignore": ["src-tauri/**"],
   "ignoreDependencies": ["autoprefixer"],
-  "entry": ["src/hooks/usePlayback.ts"]
+  "entry": ["src/hooks/usePlayback.ts", "src/miniplayer-main.tsx"]
 }

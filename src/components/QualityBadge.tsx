@@ -21,7 +21,9 @@ const QualityBadge = memo(function QualityBadge({
   const bitPerfect = useAtomValue(bitPerfectAtom);
   const signalPath = useAtomValue(signalPathAtom);
 
-  const quality = streamInfo?.audioQuality || currentTrack?.audioQuality;
+  const source = streamInfo?.source;
+  const quality =
+    source?.name || streamInfo?.audioQuality || currentTrack?.audioQuality;
   if (!quality) {
     if (!onClick) return null;
     const idleStack = bitPerfect
@@ -60,15 +62,28 @@ const QualityBadge = memo(function QualityBadge({
     );
   }
   if (streamInfo?.codec) parts.push(streamInfo.codec);
-  const detail = parts.join(" ");
+  const detail = source ? source.detail : parts.join(" ");
 
-  const label = isMax ? "HI-RES LOSSLESS" : isHiFi ? "LOSSLESS" : "HIGH";
+  const label = source
+    ? source.name
+    : isMax
+      ? "HI-RES LOSSLESS"
+      : isHiFi
+        ? "LOSSLESS"
+        : "HIGH";
 
   const content = (
     <>
       {detail && (
         <span className="text-[9px] text-th-text-faint font-medium tracking-wide inline">
-          {detail}
+          {source?.short ? (
+            <>
+              <span className="max-[900px]:hidden">{detail}</span>
+              <span className="hidden max-[900px]:inline">{source.short}</span>
+            </>
+          ) : (
+            detail
+          )}
         </span>
       )}
       <span
@@ -90,15 +105,19 @@ const QualityBadge = memo(function QualityBadge({
       <button
         type="button"
         onClick={onClick}
-        title="Show signal path"
-        className="flex flex-col items-end gap-0.5 cursor-pointer hover:opacity-80 transition-opacity"
+        title={source ? `${source.text}. Show signal path` : "Show signal path"}
+        className="flex shrink-0 flex-col items-end gap-0.5 whitespace-nowrap cursor-pointer hover:opacity-80 transition-opacity"
       >
         {content}
       </button>
     );
   }
 
-  return <div className="flex flex-col items-end gap-0.5">{content}</div>;
+  return (
+    <div className="flex shrink-0 flex-col items-end gap-0.5 whitespace-nowrap">
+      {content}
+    </div>
+  );
 });
 
 export default QualityBadge;

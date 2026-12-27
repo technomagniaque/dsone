@@ -89,9 +89,7 @@ describe("AddToPlaylistMenu (Deezer errors)", () => {
     fireEvent.click(screen.getByText("df1").closest("button")!);
 
     await waitFor(() => {
-      expect(
-        screen.getByText("Track already in this playlist"),
-      ).toBeTruthy();
+      expect(screen.getByText("Track already in this playlist")).toBeTruthy();
     });
   });
 
@@ -125,9 +123,7 @@ describe("AddToPlaylistMenu (Deezer errors)", () => {
     fireEvent.click(screen.getByText("df1").closest("button")!);
 
     await waitFor(() => {
-      expect(
-        screen.getByText("Playlist track limit reached"),
-      ).toBeTruthy();
+      expect(screen.getByText("Playlist track limit reached")).toBeTruthy();
     });
   });
 });

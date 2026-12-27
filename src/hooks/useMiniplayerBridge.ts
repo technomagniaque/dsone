@@ -19,10 +19,11 @@ export function useMiniplayerBridge() {
     accentColor: "#A855F7",
   });
 
-  // Local position interpolation
+  // Local position interpolation. `time` is only read while playing, and every
+  // switch to playing re-anchors it, so the initial value is never used.
   const posAnchor = useRef({
     position: 0,
-    time: performance.now(),
+    time: 0,
     playing: false,
   });
   const seekUntil = useRef(0); // suppress incoming position updates until this timestamp

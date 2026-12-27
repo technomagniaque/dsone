@@ -19,6 +19,8 @@ RUN pacman -Syu --noconfirm && pacman -S --noconfirm \
     gst-libav \
     libsecret \
     alsa-lib \
+    libpipewire \
+    clang \
     xdg-utils \
     nodejs npm \
     && pacman -Scc --noconfirm
@@ -35,11 +37,13 @@ RUN npm install -g pnpm@11.1.3 && pnpm install --frozen-lockfile
 
 # ── Layer 5: Build deb (Tauri doesn't support --bundles pacman) ──────────────
 COPY . .
+# Never publish a package built with FEATURES=spotify (see Cargo.toml).
+ARG FEATURES=
 RUN --mount=type=cache,id=sone-pacman-registry,target=/root/.cargo/registry \
     --mount=type=cache,id=sone-pacman-git,target=/root/.cargo/git \
     --mount=type=cache,id=sone-pacman-target,target=/app/src-tauri/target \
     rm -f src-tauri/target/release/bundle/deb/dsone_*.deb \
-    && pnpm tauri build --bundles deb \
+    && pnpm tauri build ${FEATURES:+--features "$FEATURES"} --bundles deb \
     && mkdir -p /build \
     && cp src-tauri/target/release/bundle/deb/dsone_*.deb /build/dsone.deb
 
@@ -49,6 +53,10 @@ RUN useradd -m builder \
     && mkdir -p /pkgbuild /output \
     && cp build-scripts/build/PKGBUILD /pkgbuild/ \
     && cp /build/dsone.deb /pkgbuild/ \
+    && case "$FEATURES" in *spotify*) \
+        sed -i -e "s/^depends=(/&'libpipewire'/" \
+            -e "s/^optdepends=(/&'wireplumber: Spotify, played through PipeWire'/" \
+            /pkgbuild/PKGBUILD ;; esac \
     && chown -R builder:builder /pkgbuild /output
 
 USER builder

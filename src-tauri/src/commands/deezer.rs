@@ -18,10 +18,13 @@ use crate::{AppState, SoneError};
 
 #[tauri::command(rename_all = "camelCase")]
 pub async fn deezer_login(
+    app: AppHandle,
     state: State<'_, AppState>,
     arl: String,
 ) -> Result<DeezerUser, SoneError> {
-    state.deezer.login(&arl).await
+    let user = state.deezer.login(&arl).await?;
+    super::auth::restore_session_services(&app).await;
+    Ok(user)
 }
 
 const LOGIN_WINDOW: &str = "deezer-login";
@@ -96,6 +99,7 @@ async fn watch_login_cookie(app: AppHandle) {
         tried = Some(arl.clone());
         match app.state::<AppState>().deezer.login(&arl).await {
             Ok(user) => {
+                super::auth::restore_session_services(&app).await;
                 let _ = window.close();
                 let _ = app.emit("deezer-login-success", &user);
                 return;
@@ -206,6 +210,8 @@ pub async fn deezer_restore_session(
 #[tauri::command]
 pub async fn deezer_logout(state: State<'_, AppState>) -> Result<(), SoneError> {
     state.deezer.logout();
+    state.disk_cache.clear_service("deezer").await;
+    super::auth::pause_shared_services_if_unused(state.inner()).await;
     Ok(())
 }
 
@@ -323,10 +329,9 @@ pub fn set_deezer_quality(state: State<'_, AppState>, quality: String) -> Result
     let q = Quality::parse(&quality)
         .ok_or_else(|| SoneError::Parse(format!("invalid deezer quality: {quality}")))?;
     state.deezer.set_quality(q);
-    let mut settings = state.load_settings().unwrap_or_default();
-    settings.deezer_quality = q.as_str().to_string();
-    state.save_settings(&settings)?;
-    Ok(())
+    state
+        .storage
+        .update_settings(|s| s.deezer_quality = q.as_str().to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +456,7 @@ pub async fn play_deezer_track(
     // Gain first, so the pipeline builds at the right level (see
     // play_tidal_track).
     let player = state.audio_player.clone();
+    state.spotify.release().await;
     tokio::task::spawn_blocking(move || {
         player.set_normalization_gain(norm_gain)?;
         player.play_url(&uri, None)
@@ -471,6 +477,7 @@ pub async fn set_next_deezer_track(
     qid: String,
     use_track_gain: bool,
 ) -> Result<StreamInfo, SoneError> {
+    super::spotify::refuse_while_playing(&state)?;
     let (info, uri, gain, rg) =
         resolve_deezer(&app, state.inner(), track_id, use_track_gain).await?;
     state

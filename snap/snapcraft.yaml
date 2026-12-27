@@ -115,12 +115,15 @@ parts:
       - libgstreamer-plugins-base1.0-dev
       - libsecret-1-dev
       - libasound2-dev
+      - libpipewire-0.3-dev
+      - libclang-dev
       - dpkg
     stage-packages:
       - libwebkit2gtk-4.1-0
       - libayatana-appindicator3-1
       - libsecret-1-0
       - libasound2t64
+      - libpipewire-0.3-0t64
       - libasound2-data
       - libasound2-plugins
       - libgstreamer1.0-0

@@ -124,9 +124,7 @@ export default function DeezerArtistPage({
         else next.delete(artistId);
         return next;
       });
-      showToast(
-        nextFav ? `Following ${name}` : `Unfollowed ${name}`,
-      );
+      showToast(nextFav ? `Following ${name}` : `Unfollowed ${name}`);
     } catch {
       showToast("Failed to update followed artists", "error");
     } finally {

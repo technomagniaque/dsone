@@ -153,7 +153,5 @@ export const DEEZER_FLOW_MOODS: readonly DeezerFlowMood[] = [
 ];
 
 export function findFlowMood(id: string | undefined): DeezerFlowMood {
-  return (
-    DEEZER_FLOW_MOODS.find((m) => m.id === id) ?? DEEZER_FLOW_MOODS[0]
-  );
+  return DEEZER_FLOW_MOODS.find((m) => m.id === id) ?? DEEZER_FLOW_MOODS[0];
 }

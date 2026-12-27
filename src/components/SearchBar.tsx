@@ -26,32 +26,14 @@ import TrackContextMenu from "./TrackContextMenu";
 import MediaContextMenu from "./MediaContextMenu";
 import { useContentPrefs } from "../hooks/useContentPrefs";
 import { isContentBlocked } from "../lib/contentFilter";
+import { resolveSearchProvider } from "../lib/provider";
+import { loadSearchHistory, saveSearchHistory } from "../lib/searchHistory";
+import { deezerUserAtom } from "../atoms/deezer";
+import { currentServiceAtom } from "../atoms/service";
 
-const HISTORY_KEY = "sone.search-history";
 const MAX_HISTORY = 10;
-
-function loadHistory(): string[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed))
-        return parsed
-          .filter((s) => typeof s === "string")
-          .slice(0, MAX_HISTORY);
-    }
-  } catch {}
-  return [];
-}
-
-function saveHistory(history: string[]) {
-  try {
-    localStorage.setItem(
-      HISTORY_KEY,
-      JSON.stringify(history.slice(0, MAX_HISTORY)),
-    );
-  } catch {}
-}
+const NO_TEXTS: SuggestionTextItem[] = [];
+const NO_HITS: DirectHitItem[] = [];
 
 export default function SearchBar() {
   const { playSingle } = usePlaybackActions();
@@ -67,14 +49,25 @@ export default function SearchBar() {
   // Enter instead of firing requests TIDAL would refuse.
   const tidalSignedIn = useAtomValue(isAuthenticatedAtom);
 
+  const browsed = useAtomValue(currentServiceAtom);
+  const catalogue = resolveSearchProvider(
+    browsed,
+    tidalSignedIn,
+    !!useAtomValue(deezerUserAtom),
+  );
+  const service = browsed === "spotify" ? browsed : catalogue;
+  const suggests = tidalSignedIn && service === "tidal";
+
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [textSuggestions, setTextSuggestions] = useState<SuggestionTextItem[]>(
-    [],
-  );
-  const [directHits, setDirectHits] = useState<DirectHitItem[]>([]);
+  const [foundTexts, setTextSuggestions] = useState<SuggestionTextItem[]>([]);
+  const [foundHits, setDirectHits] = useState<DirectHitItem[]>([]);
+  // Also hides what was found, or still arrives, once another service is shown.
+  const textSuggestions = suggests ? foundTexts : NO_TEXTS;
+  const directHits = suggests ? foundHits : NO_HITS;
   const [searching, setSearching] = useState(false);
-  const [searchHistory, setSearchHistory] = useState<string[]>(loadHistory);
+  const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  useEffect(() => setSearchHistory(loadSearchHistory(service)), [service]);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -106,7 +99,7 @@ export default function SearchBar() {
   const doQuickSearch = useCallback(
     (query: string) => {
       clearTimeout(debounceRef.current);
-      if (!query.trim() || !tidalSignedIn) {
+      if (!query.trim() || !suggests) {
         setTextSuggestions([]);
         setDirectHits([]);
         setSearching(false);
@@ -128,29 +121,35 @@ export default function SearchBar() {
           });
       }, 300); // Increased debounce to 300ms
     },
-    [tidalSignedIn],
+    [suggests],
   );
 
-  const addToHistory = useCallback((query: string) => {
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    setSearchHistory((prev) => {
-      const filtered = prev.filter(
-        (h) => h.toLowerCase() !== trimmed.toLowerCase(),
-      );
-      const next = [trimmed, ...filtered].slice(0, MAX_HISTORY);
-      saveHistory(next);
-      return next;
-    });
-  }, []);
+  const addToHistory = useCallback(
+    (query: string) => {
+      const trimmed = query.trim();
+      if (!trimmed) return;
+      setSearchHistory((prev) => {
+        const filtered = prev.filter(
+          (h) => h.toLowerCase() !== trimmed.toLowerCase(),
+        );
+        const next = [trimmed, ...filtered].slice(0, MAX_HISTORY);
+        saveSearchHistory(service, next);
+        return next;
+      });
+    },
+    [service],
+  );
 
-  const removeFromHistory = useCallback((query: string) => {
-    setSearchHistory((prev) => {
-      const next = prev.filter((h) => h !== query);
-      saveHistory(next);
-      return next;
-    });
-  }, []);
+  const removeFromHistory = useCallback(
+    (query: string) => {
+      setSearchHistory((prev) => {
+        const next = prev.filter((h) => h !== query);
+        saveSearchHistory(service, next);
+        return next;
+      });
+    },
+    [service],
+  );
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
@@ -163,7 +162,7 @@ export default function SearchBar() {
     if (e.key === "Enter" && searchQuery.trim()) {
       setSearchOpen(false);
       addToHistory(searchQuery.trim());
-      navigateToSearch(searchQuery.trim());
+      navigateToSearch(searchQuery.trim(), service);
       searchInputRef.current?.blur();
     } else if (e.key === "Escape") {
       // A focused input owns Escape; keep it off the dismissal stack.
@@ -284,7 +283,7 @@ export default function SearchBar() {
                       setSearchQuery(item);
                       setSearchOpen(false);
                       addToHistory(item);
-                      navigateToSearch(item);
+                      navigateToSearch(item, service);
                     }}
                   >
                     {item}
@@ -317,7 +316,7 @@ export default function SearchBar() {
                     setDirectHits([]);
                     setSearchOpen(false);
                     addToHistory(s.query);
-                    navigateToSearch(s.query);
+                    navigateToSearch(s.query, service);
                   }}
                 >
                   {s.source === "history" ? (
@@ -677,7 +676,7 @@ export default function SearchBar() {
                     onClick={() => {
                       setSearchOpen(false);
                       addToHistory(searchQuery.trim());
-                      navigateToSearch(searchQuery.trim());
+                      navigateToSearch(searchQuery.trim(), service);
                     }}
                     className="w-full py-2.5 text-center text-[12px] font-semibold text-th-accent hover:bg-th-hl-faint border-t border-th-border-subtle transition-colors"
                   >

@@ -39,6 +39,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check types, lint and formatting
+        run: pnpm exec tsc --noEmit && pnpm exec eslint --quiet src/ && pnpm format:check
+
       - name: Run tests
         run: pnpm test
 
@@ -66,6 +69,8 @@ jobs:
             libgstreamer-plugins-base1.0-dev \
             libsecret-1-dev \
             libasound2-dev \
+            libpipewire-0.3-dev \
+            libclang-dev \
             gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad
 
@@ -102,6 +107,10 @@ jobs:
         run: pnpm build
 
       - name: Run tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --features spotify
         env:
           RUST_BACKTRACE: "1"
+
+      # What is published: Spotify left out.
+      - name: Run tests without Spotify
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked

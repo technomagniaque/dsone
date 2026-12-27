@@ -29,7 +29,8 @@ pub(crate) async fn ensure_mcp_started(app: &tauri::AppHandle) {
     }
     if settings.mcp_token.is_empty() {
         settings.mcp_token = uuid::Uuid::new_v4().simple().to_string();
-        if let Err(e) = state.save_settings(&settings) {
+        let token = settings.mcp_token.clone();
+        if let Err(e) = state.storage.update_settings(|s| s.mcp_token = token) {
             log::warn!("Failed to persist MCP token: {e}");
         }
     }

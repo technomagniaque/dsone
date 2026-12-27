@@ -1,16 +1,21 @@
 import { useCallback, startTransition } from "react";
-import { useSetAtom } from "jotai";
+import { useSetAtom, useStore } from "jotai";
 import { currentViewAtom } from "../atoms/navigation";
+import { currentServiceAtom } from "../atoms/service";
+import { catalogQueryAtom } from "../atoms/spotifyCatalog";
 import { drawerOpenAtom, maximizedPlayerAtom } from "../atoms/ui";
+import { isSpotify, isTidal } from "../lib/provider";
 import { pushView } from "../lib/scrollMemory";
+import { homeView } from "../lib/serviceViews";
 import type { AppView, ProfilePlaylist, Provider } from "../types";
 
-// Only Deezer views carry the field, so TIDAL views keep their exact shape
-// (history entries, equality checks and tests compare them structurally).
+// TIDAL views do not carry the field, so they keep their exact shape (history
+// entries, equality checks and tests compare them structurally).
 const providerField = (provider?: Provider) =>
-  provider === "deezer" ? { provider } : {};
+  isTidal({ provider }) ? {} : { provider };
 
 export function useNavigation() {
+  const store = useStore();
   const setCurrentView = useSetAtom(currentViewAtom);
   const setDrawerOpen = useSetAtom(drawerOpenAtom);
   const setMaximized = useSetAtom(maximizedPlayerAtom);
@@ -78,14 +83,21 @@ export function useNavigation() {
   }, [navigate]);
 
   const navigateHome = useCallback(() => {
-    navigate({ type: "home" });
-  }, [navigate]);
+    navigate(homeView(store.get(currentServiceAtom)));
+  }, [navigate, store]);
 
   const navigateToSearch = useCallback(
     (query: string, provider?: Provider) => {
+      // Spotify is searched on its own page, which also has the steps to
+      // connect it; the search then runs once they are done.
+      if (isSpotify({ provider })) {
+        store.set(catalogQueryAtom, query);
+        navigate(homeView("spotify"));
+        return;
+      }
       navigate({ type: "search", query, ...providerField(provider) });
     },
-    [navigate],
+    [navigate, store],
   );
 
   const navigateToViewAll = useCallback(

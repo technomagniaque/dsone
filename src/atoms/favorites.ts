@@ -17,11 +17,17 @@ export type SortOrder = { order: string; direction: string };
 const makeSortAtom = (key: string, defaultOrder: string = "DATE") =>
   atomWithStorage<SortOrder>(key, { order: defaultOrder, direction: "DESC" });
 
+/** Sort orders of TIDAL's library, the only one that can be sorted. Another
+ *  service needs keys of its own. */
 export const albumSortAtom = makeSortAtom("sone.albumSort.v1");
 export const artistSortAtom = makeSortAtom("sone.artistSort.v1");
 export const mixSortAtom = makeSortAtom("sone.mixSort.v1");
 export const playlistSortAtom = makeSortAtom(
   "sone.playlistSort.v1",
+  "DATE_UPDATED",
+);
+export const deezerPlaylistSortAtom = makeSortAtom(
+  "sone.deezerPlaylistSort.v1",
   "DATE_UPDATED",
 );
 

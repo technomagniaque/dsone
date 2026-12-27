@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useStore } from "jotai";
-import { queueEpochAtom, shuffleAtom } from "../atoms/playback";
+import { queueEpochAtom, serviceQueues } from "../atoms/playback";
 import { useToast } from "../contexts/ToastContext";
 import { isTrackUnavailable } from "../lib/trackAvailability";
 import {
@@ -9,6 +9,7 @@ import {
   isContentBlocked,
   readContentPrefs,
 } from "../lib/contentFilter";
+import { queueServiceOf, shuffleOf } from "../lib/serviceQueue";
 import { usePlaybackActions } from "./usePlaybackActions";
 import type { PlayableSource } from "../lib/trackSources";
 import type { Track } from "../types";
@@ -41,7 +42,6 @@ export function usePlaySource() {
       }
       const request = ++latestRequest;
       const epochAtRequest = store.get(queueEpochAtom);
-      const shuffleModeAtStart = store.get(shuffleAtom);
       const { meta } = src;
 
       const isPlayable = (t: Track) =>
@@ -114,13 +114,19 @@ export function usePlaySource() {
         return false;
       }
 
+      const service = queueServiceOf(startAt ?? tracks[0]);
+      if (!service) return false;
+      const shuffleModeAtStart = shuffleOf(store, service);
+      const { epoch } = serviceQueues[service];
+      const epochAtStart = store.get(epoch);
+
       const source = { ...meta, allTracks: tracks };
       let started = true;
       try {
         if (startAt) {
           const idx = tracks.findIndex((t) => t.id === startAt.id);
           // More pages are coming: don't wrap to the tracks before the click.
-          const noWrap = hasMore && idx > 0 && !store.get(shuffleAtom);
+          const noWrap = hasMore && idx > 0 && !shuffleModeAtStart;
           await playFromSource(startAt, noWrap ? tracks.slice(idx) : tracks, {
             source,
             albumMode: src.albumMode,
@@ -147,9 +153,9 @@ export function usePlaySource() {
         return false;
       }
 
-      // playFromSource / playAllFromSource replace the queue exactly once.
-      const ourEpoch = epochAtRequest + 1;
-      const stillOurs = () => store.get(queueEpochAtom) === ourEpoch;
+      // playFromSource / playAllFromSource replace the queue exactly once. The
+      // queue goes on filling while another service is on the player.
+      const stillOurs = () => store.get(epoch) === epochAtStart + 1;
       const shuffleAppend = !!opts.shuffle && !shuffleModeAtStart;
 
       if (hasMore) {

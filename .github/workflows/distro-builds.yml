@@ -79,7 +79,8 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev libdbus-1-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            libsecret-1-dev libasound2-dev xdg-utils dpkg-dev
+            libsecret-1-dev libasound2-dev libpipewire-0.3-dev \
+            libclang-dev xdg-utils dpkg-dev
 
       - name: Install build dependencies (Fedora)
         if: matrix.family == 'fedora'
@@ -89,7 +90,8 @@ jobs:
             webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel \
             librsvg2-devel openssl-devel dbus-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
-            libsecret-devel alsa-lib-devel xdg-utils rpm
+            libsecret-devel alsa-lib-devel pipewire-devel \
+            clang-devel xdg-utils rpm
 
       - name: Install build dependencies (CachyOS / Arch)
         if: matrix.family == 'arch'
@@ -99,7 +101,8 @@ jobs:
             webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg openssl dbus \
             gstreamer gst-plugins-base gst-plugins-base-libs \
             gst-plugins-good gst-plugins-bad gst-plugins-bad-libs gst-libav \
-            gst-plugin-pipewire libsecret alsa-lib xdg-utils
+            gst-plugin-pipewire libsecret alsa-lib libpipewire \
+            clang xdg-utils
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

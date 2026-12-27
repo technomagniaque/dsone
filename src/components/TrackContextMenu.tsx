@@ -31,7 +31,14 @@ import {
   deezerRemoveTracksFromPlaylist,
 } from "../api/deezer";
 import { deezerPlaylistsVersionAtom } from "../atoms/deezer";
-import { isDeezer } from "../lib/provider";
+import { spotifyShareUrl } from "../lib/spotifySession";
+import {
+  isDeezer,
+  isSpotify,
+  isTidal,
+  matchProvider,
+  providerOf,
+} from "../lib/provider";
 import {
   deezerTrackMixPlayable,
   getDeezerShareUrl,
@@ -65,6 +72,8 @@ export default function TrackContextMenu({
   const { isTrackFavorite, addFavoriteTrack, removeFavoriteTrack } =
     useFavorites();
   const deezer = isDeezer(track);
+  // dsone's queue, favourites and playlists do not hold Spotify tracks.
+  const spotify = isSpotify(track);
   const { navigateToMix } = useNavigation();
   const { removeTrackFromPlaylist } = usePlaylists();
   const bumpDeezerPlaylists = useSetAtom(deezerPlaylistsVersionAtom);
@@ -95,7 +104,11 @@ export default function TrackContextMenu({
 
   const trackSource = track.album
     ? {
-        type: deezer ? "deezer-album" : "album",
+        type: matchProvider(track, {
+          tidal: () => "album",
+          deezer: () => "deezer-album",
+          spotify: () => "spotify-album",
+        }),
         id: track.album.id,
         name: track.album.title,
         image: track.album.cover,
@@ -210,12 +223,15 @@ export default function TrackContextMenu({
   const handleRemoveFromPlaylist = useCallback(async () => {
     if (!playlistId) return;
     try {
-      if (deezer) {
-        await deezerRemoveTracksFromPlaylist(Number(playlistId), [track.id]);
-        bumpDeezerPlaylists((v) => v + 1);
-      } else {
-        await removeTrackFromPlaylist(playlistId, index);
-      }
+      await matchProvider<Promise<void>>(track, {
+        tidal: () => removeTrackFromPlaylist(playlistId, index),
+        deezer: async () => {
+          await deezerRemoveTracksFromPlaylist(Number(playlistId), [track.id]);
+          bumpDeezerPlaylists((v) => v + 1);
+        },
+        spotify: () =>
+          Promise.reject(new Error("Spotify playlists are changed in its app")),
+      });
       onTrackRemoved?.(index);
       showToast(`Removed "${trackLabel}" from playlist`);
     } catch (err) {
@@ -225,8 +241,7 @@ export default function TrackContextMenu({
     onClose();
   }, [
     playlistId,
-    deezer,
-    track.id,
+    track,
     index,
     trackLabel,
     removeTrackFromPlaylist,
@@ -238,18 +253,21 @@ export default function TrackContextMenu({
 
   const handleShare = useCallback(async () => {
     try {
-      const url = deezer
-        ? getDeezerShareUrl("track", track.id)
-        : track.itemType === "video"
-          ? getVideoShareUrl(track.id)
-          : getTrackShareUrl(track.id);
+      const url = matchProvider(track, {
+        tidal: () =>
+          track.itemType === "video"
+            ? getVideoShareUrl(track.id)
+            : getTrackShareUrl(track.id),
+        deezer: () => getDeezerShareUrl("track", track.id),
+        spotify: () => spotifyShareUrl(track.uri),
+      });
       await navigator.clipboard.writeText(url);
       showToast("Copied share link to clipboard");
     } catch {
       showToast("Failed to copy link", "error");
     }
     onClose();
-  }, [deezer, track.id, track.itemType, showToast, onClose]);
+  }, [track, showToast, onClose]);
 
   const menuItemClass =
     "w-full flex items-center gap-3 px-4 py-2.5 hover:bg-th-hl-faint transition-colors text-left text-[14px] text-th-text-secondary hover:text-th-text-primary";
@@ -262,54 +280,58 @@ export default function TrackContextMenu({
         style={style}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Play next — disabled when track is unavailable */}
-        <button
-          className={`${menuItemClass} ${unavailable ? "opacity-40 cursor-default pointer-events-none" : ""}`}
-          onClick={handlePlayNext}
-          disabled={unavailable}
-        >
-          <ListEnd size={18} className="shrink-0 text-th-text-muted" />
-          <span>Play next</span>
-        </button>
+        {!spotify && (
+          <>
+            {/* Play next — disabled when track is unavailable */}
+            <button
+              className={`${menuItemClass} ${unavailable ? "opacity-40 cursor-default pointer-events-none" : ""}`}
+              onClick={handlePlayNext}
+              disabled={unavailable}
+            >
+              <ListEnd size={18} className="shrink-0 text-th-text-muted" />
+              <span>Play next</span>
+            </button>
 
-        {/* Add to queue — disabled when track is unavailable */}
-        <button
-          className={`${menuItemClass} ${unavailable ? "opacity-40 cursor-default pointer-events-none" : ""}`}
-          onClick={handleAddToQueue}
-          disabled={unavailable}
-        >
-          <ListPlus size={18} className="shrink-0 text-th-text-muted" />
-          <span>Add to play queue</span>
-        </button>
+            {/* Add to queue — disabled when track is unavailable */}
+            <button
+              className={`${menuItemClass} ${unavailable ? "opacity-40 cursor-default pointer-events-none" : ""}`}
+              onClick={handleAddToQueue}
+              disabled={unavailable}
+            >
+              <ListPlus size={18} className="shrink-0 text-th-text-muted" />
+              <span>Add to play queue</span>
+            </button>
 
-        {/* Divider */}
-        <div className="my-1 border-t border-th-inset" />
+            {/* Divider */}
+            <div className="my-1 border-t border-th-inset" />
 
-        {/* Add to playlist (each service's playlists take its own tracks) */}
-        <button
-          ref={playlistBtnRef}
-          className={`${menuItemClass} ${showPlaylistSubmenu ? "bg-th-hl-faint" : ""}`}
-          onClick={() => setShowPlaylistSubmenu(true)}
-        >
-          <ListMusic size={18} className="shrink-0 text-th-text-muted" />
-          <span>Add to playlist</span>
-          <ChevronRight
-            size={16}
-            className="ml-auto shrink-0 text-th-text-muted"
-          />
-        </button>
+            {/* Add to playlist (each service's playlists take its own tracks) */}
+            <button
+              ref={playlistBtnRef}
+              className={`${menuItemClass} ${showPlaylistSubmenu ? "bg-th-hl-faint" : ""}`}
+              onClick={() => setShowPlaylistSubmenu(true)}
+            >
+              <ListMusic size={18} className="shrink-0 text-th-text-muted" />
+              <span>Add to playlist</span>
+              <ChevronRight
+                size={16}
+                className="ml-auto shrink-0 text-th-text-muted"
+              />
+            </button>
 
-        {/* Add to / Remove from Loved tracks */}
-        <button className={menuItemClass} onClick={handleToggleFavorite}>
-          <Heart
-            size={18}
-            className={`shrink-0 ${isFav ? "text-th-accent" : "text-th-text-muted"}`}
-            fill={isFav ? "currentColor" : "none"}
-          />
-          <span>
-            {isFav ? "Remove from Loved tracks" : "Add to Loved tracks"}
-          </span>
-        </button>
+            {/* Add to / Remove from Loved tracks */}
+            <button className={menuItemClass} onClick={handleToggleFavorite}>
+              <Heart
+                size={18}
+                className={`shrink-0 ${isFav ? "text-th-accent" : "text-th-text-muted"}`}
+                fill={isFav ? "currentColor" : "none"}
+              />
+              <span>
+                {isFav ? "Remove from Loved tracks" : "Add to Loved tracks"}
+              </span>
+            </button>
+          </>
+        )}
 
         {/* Deezer algorithm negative feedback ("Don't recommend this track") */}
         {deezer && (
@@ -321,7 +343,8 @@ export default function TrackContextMenu({
 
         {/* Go to / Start track radio (not for videos; hidden on TIDAL if mixes is populated but TRACK_MIX is absent) */}
         {track.itemType !== "video" &&
-          (deezer || !track.mixes || !!track.mixes?.TRACK_MIX) && (
+          (deezer ||
+            (isTidal(track) && (!track.mixes || !!track.mixes?.TRACK_MIX))) && (
             <>
               <div className="my-1 border-t border-th-inset" />
               <button
@@ -342,7 +365,7 @@ export default function TrackContextMenu({
           )}
 
         {/* Share */}
-        <div className="my-1 border-t border-th-inset" />
+        {!spotify && <div className="my-1 border-t border-th-inset" />}
         <button className={menuItemClass} onClick={handleShare}>
           <Link size={18} className="shrink-0 text-th-text-muted" />
           <span>Share</span>
@@ -367,7 +390,7 @@ export default function TrackContextMenu({
       {showPlaylistSubmenu && (
         <AddToPlaylistMenu
           trackIds={[track.id]}
-          provider={deezer ? "deezer" : "tidal"}
+          provider={providerOf(track)}
           anchorRef={playlistBtnRef}
           placement="side"
           onClose={() => {

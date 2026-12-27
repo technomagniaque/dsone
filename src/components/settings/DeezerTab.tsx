@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { useAtom, useAtomValue } from "jotai";
-import { CloudDownload, CloudUpload, LogOut, RefreshCw, User } from "lucide-react";
+import {
+  CloudDownload,
+  CloudUpload,
+  LogOut,
+  RefreshCw,
+  User,
+} from "lucide-react";
 import {
   deezerCloudQueueSyncAtom,
   deezerQualityAtom,
@@ -161,7 +167,9 @@ export default function DeezerTab() {
                 {new Date(syncStatus.lastSyncedAt).toLocaleTimeString()}
               </span>
             ) : (
-              <span>Resume where you left off on your phone or push this queue.</span>
+              <span>
+                Resume where you left off on your phone or push this queue.
+              </span>
             )}
           </div>
           <div className="flex items-center gap-2">

@@ -13,6 +13,7 @@ import {
   streamInfoAtom,
   currentTrackAtom,
 } from "../atoms/playback";
+import SpotifyQualityTable from "./spotify/SpotifyQualityTable";
 import FlowDiagramBody from "./signal-path/FlowDiagramBody";
 import {
   amplitudeToSliderPercent,
@@ -26,6 +27,12 @@ import { useSignalPathRefresh } from "../hooks/useSignalPathRefresh";
 import { useAudioOutputProfiles } from "../hooks/useAudioOutputProfiles";
 import { useEscapeDismiss } from "../hooks/useEscapeDismiss";
 import { DISMISS_PRIORITY } from "../lib/dismissStack";
+import {
+  isDeezer,
+  isSpotify,
+  PROVIDER_LABELS,
+  providerOf,
+} from "../lib/provider";
 
 interface SignalPathPanelProps {
   open: boolean;
@@ -73,7 +80,7 @@ export default function SignalPathPanel({
     userVolAltered,
     normAltered,
     isDirectAlsa,
-    isPristine,
+    isPristine: pathIsPristine,
     lossyFormatChange,
     losslessPromotion,
   } = deriveAlterations(sp);
@@ -86,28 +93,32 @@ export default function SignalPathPanel({
         ? 16
         : null;
   const sourceCodec = streamInfo?.codec;
-  const sourceProvider =
-    currentTrack?.provider === "deezer"
-      ? "DEEZER"
-      : currentTrack
-        ? "TIDAL"
-        : null;
+  const sourceProvider = currentTrack
+    ? PROVIDER_LABELS[providerOf(currentTrack)].toUpperCase()
+    : null;
   const isDeezerFlac =
-    sourceProvider === "DEEZER" && sourceCodec?.toUpperCase() === "FLAC";
+    isDeezer(currentTrack) && sourceCodec?.toUpperCase() === "FLAC";
   const sourceBits = isDeezerFlac
     ? (decodedBits ?? streamInfo?.bitDepth ?? null)
-    : (streamInfo?.bitDepth ?? decodedBits);
+    : streamInfo?.source
+      ? (streamInfo.bitDepth ?? null)
+      : (streamInfo?.bitDepth ?? decodedBits);
   const sourceRate = isDeezerFlac
     ? (sp?.decodedRate ?? streamInfo?.sampleRate ?? null)
     : (streamInfo?.sampleRate ?? sp?.decodedRate ?? null);
-  const sourceSummary = [
-    sourceCodec?.toUpperCase(),
-    sourceBits && sourceRate
-      ? `${sourceBits}/${(sourceRate / 1000).toFixed(sourceRate % 1000 === 0 ? 0 : 1)}`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const source = streamInfo?.source;
+  // However clean the path, it cannot give back what the source has lost.
+  const isPristine = pathIsPristine && (!source || source.lossy === false);
+  const sourceSummary =
+    source?.text ??
+    [
+      sourceCodec?.toUpperCase(),
+      sourceBits && sourceRate
+        ? `${sourceBits}/${(sourceRate / 1000).toFixed(sourceRate % 1000 === 0 ? 0 : 1)}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
   const trackRgDb =
     typeof streamInfo?.trackReplayGain === "number" &&
     Number.isFinite(streamInfo.trackReplayGain)
@@ -127,6 +138,10 @@ export default function SignalPathPanel({
       : sourceSummary
         ? `${sourceSummary} reaches your DAC untouched`
         : "Source PCM reaches your DAC untouched";
+  } else if (pathIsPristine && source) {
+    headline = source.lossy
+      ? "Lossy source — nothing is changed after that"
+      : "Source quality not reported — nothing is changed after that";
   } else if (sp?.resampledFrom && sp?.resampledTo) {
     headline = `Resampled ${formatRate(sp.resampledFrom)} → ${formatRate(sp.resampledTo)}`;
   } else if (sp?.formatFallbackFrom && sp?.formatFallbackTo) {
@@ -156,7 +171,7 @@ export default function SignalPathPanel({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
       <div
         ref={panelRef}
-        className="bg-th-elevated rounded-xl shadow-2xl overflow-hidden relative transition-[width] duration-500"
+        className="bg-th-elevated rounded-xl shadow-2xl max-h-[94vh] overflow-x-hidden overflow-y-auto relative transition-[width] duration-500"
         style={{
           width: expanded ? 680 : 480,
           transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
@@ -238,7 +253,7 @@ export default function SignalPathPanel({
                             <span className="text-th-text-faint/40"> · </span>
                           )}
                           {sourceSummary}
-                          {streamInfo?.audioQuality && (
+                          {streamInfo?.audioQuality && !source && (
                             <>
                               <span className="text-th-text-faint/40"> · </span>
                               <span className="text-th-text-faint">
@@ -405,6 +420,12 @@ export default function SignalPathPanel({
             </div>
           </div>
         </div>
+
+        {isSpotify(currentTrack) && (
+          <div className="px-6 py-4 flex justify-center border-t border-th-border-subtle">
+            <SpotifyQualityTable />
+          </div>
+        )}
       </div>
     </div>
   );

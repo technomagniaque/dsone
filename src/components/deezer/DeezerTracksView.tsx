@@ -60,9 +60,7 @@ export default function DeezerTracksView({ kind }: DeezerTracksViewProps) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    (kind === "favorites"
-      ? deezerGetFavoriteTracks()
-      : deezerGetFlow(moodId))
+    (kind === "favorites" ? deezerGetFavoriteTracks() : deezerGetFlow(moodId))
       .then((t) => {
         if (cancelled) return;
         setTracks(t);

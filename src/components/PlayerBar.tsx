@@ -19,8 +19,11 @@ import AiBadge from "./AiBadge";
 import { formatTime } from "../lib/format";
 import { isNavigableSource } from "../lib/playbackSource";
 import { deezerViewForSource } from "../lib/deezerSources";
-import { isDeezer } from "../lib/provider";
-import { deezerFavoriteTrackIdsAtom } from "../atoms/deezer";
+import {
+  favoriteTrackIdsAtomFor,
+  shownRepeatAtom,
+  shownShuffleAtom,
+} from "../atoms/providers";
 import { getTrackArtistDisplay } from "../utils/itemHelpers";
 import TidalImage from "./TidalImage";
 import { useCallback, useRef, useState, useEffect, memo } from "react";
@@ -28,8 +31,6 @@ import { useAtomValue, useAtom, useSetAtom } from "jotai";
 import {
   currentTrackAtom,
   isPlayingAtom,
-  repeatAtom,
-  shuffleAtom,
   playbackSourceAtom,
 } from "../atoms/playback";
 import {
@@ -37,7 +38,10 @@ import {
   videoPlayingAtom,
   videoFullscreenAtom,
 } from "../atoms/video";
-import { favoriteTrackIdsAtom, favoriteVideoIdsAtom } from "../atoms/favorites";
+import { favoriteVideoIdsAtom } from "../atoms/favorites";
+import { spotifyStateAtom } from "../atoms/spotify";
+import { isSpotify } from "../lib/provider";
+import PlayingServiceBadge from "./PlayingServiceBadge";
 import { maximizedPlayerAtom } from "../atoms/ui";
 import { usePlaybackActions } from "../hooks/usePlaybackActions";
 import { useVideoPlayback } from "../hooks/useVideoPlayback";
@@ -158,7 +162,10 @@ const TrackInfoSection = memo(function TrackInfoSection() {
             className="hover:text-th-text-primary hover:underline cursor-pointer transition-colors duration-200"
           />
         </span>
-        <PlayingFromLabel />
+        <div className="flex items-center gap-1.5 min-w-0">
+          <PlayingServiceBadge />
+          <PlayingFromLabel />
+        </div>
       </div>
     </>
   );
@@ -168,8 +175,7 @@ const TrackInfoSection = memo(function TrackInfoSection() {
 
 const FavoriteButton = memo(function FavoriteButton() {
   const currentTrack = useAtomValue(currentTrackAtom);
-  const favoriteTrackIds = useAtomValue(favoriteTrackIdsAtom);
-  const deezerFavoriteTrackIds = useAtomValue(deezerFavoriteTrackIdsAtom);
+  const favoriteTrackIds = useAtomValue(favoriteTrackIdsAtomFor(currentTrack));
   const favoriteVideoIds = useAtomValue(favoriteVideoIdsAtom);
   const {
     addFavoriteTrack,
@@ -180,12 +186,7 @@ const FavoriteButton = memo(function FavoriteButton() {
 
   const isVideo = currentTrack?.itemType === "video";
   const isLiked = currentTrack
-    ? (isVideo
-        ? favoriteVideoIds
-        : isDeezer(currentTrack)
-          ? deezerFavoriteTrackIds
-          : favoriteTrackIds
-      ).has(currentTrack.id)
+    ? (isVideo ? favoriteVideoIds : favoriteTrackIds).has(currentTrack.id)
     : false;
 
   const toggleLike = useCallback(async () => {
@@ -214,7 +215,8 @@ const FavoriteButton = memo(function FavoriteButton() {
     removeFavoriteVideo,
   ]);
 
-  if (!currentTrack) return null;
+  // Spotify favourites are changed in its app for now.
+  if (!currentTrack || isSpotify(currentTrack)) return null;
 
   return (
     <button
@@ -265,10 +267,29 @@ const ContextMenuButton = memo(function ContextMenuButton() {
   );
 });
 
+// ─── SpotifySourceLabel ───────────────────────────────────────────────────
+
+const SpotifySourceLabel = memo(function SpotifySourceLabel() {
+  const { context } = useAtomValue(spotifyStateAtom).playback;
+  const { navigateTo } = useNavigation();
+  return (
+    <span className="flex items-center text-th-text-faint text-[10px] mt-1.5 min-w-0">
+      <span className="flex-shrink-0">Playing from&nbsp;</span>
+      <button
+        onClick={() => navigateTo({ type: "spotify" })}
+        className="underline hover:text-th-text-primary transition-colors truncate"
+      >
+        {context?.name ? `Spotify · ${context.name}` : "Spotify"}
+      </button>
+    </span>
+  );
+});
+
 // ─── PlayingFromLabel ─────────────────────────────────────────────────────
 
 export const PlayingFromLabel = memo(function PlayingFromLabel() {
   const source = useAtomValue(playbackSourceAtom);
+  const currentTrack = useAtomValue(currentTrackAtom);
   const {
     navigateToAlbum,
     navigateToPlaylist,
@@ -337,6 +358,8 @@ export const PlayingFromLabel = memo(function PlayingFromLabel() {
     navigateToFavorites,
   ]);
 
+  // The source belongs to dsone's own queue; Spotify has its own.
+  if (isSpotify(currentTrack)) return <SpotifySourceLabel />;
   if (!source) return null;
 
   const isNavigable = isNavigableSource(source.type);
@@ -559,8 +582,8 @@ const TransportControls = memo(function TransportControls() {
     usePlaybackActions();
   const { playVideo } = useVideoPlayback();
 
-  const isShuffle = useAtomValue(shuffleAtom);
-  const [repeatMode, setRepeatMode] = useAtom(repeatAtom);
+  const isShuffle = useAtomValue(shownShuffleAtom);
+  const [repeatMode, setRepeatMode] = useAtom(shownRepeatAtom);
 
   // Videos are queue items, so prev/next/shuffle/repeat operate the shared
   // queue exactly as for audio. Only play/pause + the scrubber target the

@@ -18,7 +18,16 @@ import AiBadge from "./AiBadge";
 import { findActiveLine, parseLrc, type LrcLine } from "../lib/lrc";
 import { isNavigableSource } from "../lib/playbackSource";
 import { deezerViewForSource } from "../lib/deezerSources";
-import { isDeezer } from "../lib/provider";
+import {
+  isSameTrack,
+  PROVIDER_LABELS,
+  isSpotify,
+  isTidal,
+  matchProvider,
+} from "../lib/provider";
+import { waitingQueuesAtom } from "../lib/serviceQueue";
+import { NO_LYRICS } from "../lib/spotifySession";
+import SpotifyQueue from "./spotify/SpotifyQueue";
 import {
   useState,
   useEffect,
@@ -102,6 +111,40 @@ const TABS: { id: TabId; label: string; icon: typeof ListMusic }[] = [
 
 const QUEUE_ROW_HEIGHT = 56; // px — matches py-2 (8+8) + h-10 (40) content
 const SECTION_DIVIDER_HEIGHT = 52; // px — gap above (24) + label (16) + gap below (12), matches gap-6 + mb-3
+
+/** Queues of the other services, kept as they were left. */
+function WaitingQueues() {
+  const waiting = useAtomValue(waitingQueuesAtom);
+  const { resumeQueue } = usePlaybackActions();
+  if (waiting.length === 0) return null;
+  return (
+    <section>
+      <h3 className="text-[13px] font-bold text-th-text-muted uppercase tracking-wider mb-3">
+        Other queues
+      </h3>
+      {waiting.map(({ service, current, count }) => (
+        <button
+          key={service}
+          onClick={() => void resumeQueue(service)}
+          className="w-full px-2 py-2 flex items-center justify-between gap-3 rounded-md text-left hover:bg-th-hl-faint transition-colors"
+        >
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-th-text-primary truncate">
+              {PROVIDER_LABELS[service]}
+              {current ? ` · ${current.title}` : ""}
+            </span>
+            <span className="block text-xs text-th-text-muted">
+              {count === 1 ? "1 track waiting" : `${count} tracks waiting`}
+            </span>
+          </span>
+          <span className="shrink-0 text-[11px] font-semibold text-th-accent">
+            Resume
+          </span>
+        </button>
+      ))}
+    </section>
+  );
+}
 
 const QueueTab = memo(function QueueTab({
   scrollEl,
@@ -605,6 +648,8 @@ const QueueTab = memo(function QueueTab({
         </section>
       )}
 
+      <WaitingQueues />
+
       {combinedQueue.length === 0 && !currentTrack && (
         <div className="flex flex-col items-center justify-center py-16 text-th-text-disabled">
           <Music size={40} className="mb-3" />
@@ -846,38 +891,26 @@ const SuggestedTab = memo(function SuggestedTab() {
     setLoading(true);
     setError(null);
 
-    if (isDeezer(currentTrack)) {
-      deezerGetTrackMix(currentTrack.id)
-        .then((mix) => {
-          if (active) setTracks(mix.filter((t) => t.id !== currentTrack.id));
-        })
-        .catch((err) => {
-          if (active) setError(String(err));
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-      return () => {
-        active = false;
-      };
-    }
-
-    const trackMixId = currentTrack.mixes?.TRACK_MIX;
-    if (trackMixId) {
-      getMixItems(trackMixId)
-        .then(({ tracks }) => {
-          if (active) setTracks(tracks);
-        })
-        .catch((err) => {
-          if (active) setError(String(err));
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    } else {
-      setTracks([]);
-      setLoading(false);
-    }
+    matchProvider<Promise<Track[]>>(currentTrack, {
+      tidal: async () => {
+        const mixId = currentTrack.mixes?.TRACK_MIX;
+        return mixId ? (await getMixItems(mixId)).tracks : [];
+      },
+      deezer: async () =>
+        (await deezerGetTrackMix(currentTrack.id)).filter(
+          (t) => t.id !== currentTrack.id,
+        ),
+      spotify: () => Promise.resolve([]),
+    })
+      .then((suggested) => {
+        if (active) setTracks(suggested);
+      })
+      .catch((err) => {
+        if (active) setError(String(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
     return () => {
       active = false;
@@ -889,9 +922,11 @@ const SuggestedTab = memo(function SuggestedTab() {
     (track: Track) => {
       const trackSource = track.album
         ? {
-            type: isDeezer(track)
-              ? ("deezer-album" as const)
-              : ("album" as const),
+            type: matchProvider<string>(track, {
+              tidal: () => "album",
+              deezer: () => "deezer-album",
+              spotify: () => "spotify-album",
+            }),
             id: track.album.id,
             name: track.album.title,
             image: track.album.cover,
@@ -999,10 +1034,7 @@ const SuggestedTab = memo(function SuggestedTab() {
         <SuggestedTrackRow
           key={`sug-${track.id}-${i}`}
           track={track}
-          isActive={
-            currentTrack?.id === track.id &&
-            isDeezer(currentTrack) === isDeezer(track)
-          }
+          isActive={isSameTrack(currentTrack, track)}
           index={i}
           isFav={isTrackFavorite(track)}
           onPlay={playTrack}
@@ -1083,9 +1115,11 @@ const LyricsTab = memo(function LyricsTab() {
     activeLineRef.current = -1;
     setUserScrolled(false);
 
-    const fetchLyrics = isDeezer(currentTrack)
-      ? deezerGetLyrics(currentTrack.id)
-      : getTrackLyrics(currentTrack.id);
+    const fetchLyrics = matchProvider(currentTrack, {
+      tidal: () => getTrackLyrics(currentTrack.id),
+      deezer: () => deezerGetLyrics(currentTrack.id),
+      spotify: () => Promise.resolve(NO_LYRICS),
+    });
 
     fetchLyrics
       .then((result) => {
@@ -1308,9 +1342,11 @@ const CreditsTab = memo(function CreditsTab() {
     setCreditsError(null);
     setCredits([]);
 
-    const fetchCredits = isDeezer(currentTrack)
-      ? deezerGetTrackCredits(currentTrack.id)
-      : getTrackCredits(currentTrack.id);
+    const fetchCredits = matchProvider(currentTrack, {
+      tidal: () => getTrackCredits(currentTrack.id),
+      deezer: () => deezerGetTrackCredits(currentTrack.id),
+      spotify: () => Promise.resolve([]),
+    });
 
     fetchCredits
       .then((result) => {
@@ -1329,10 +1365,10 @@ const CreditsTab = memo(function CreditsTab() {
   }, [currentTrack?.id]);
 
   useEffect(() => {
-    // The bio is TIDAL's; a Deezer artist id means another artist there.
-    const artistId = isDeezer(currentTrack)
-      ? undefined
-      : currentTrack?.artist?.id;
+    // The bio is TIDAL's; another service's artist id means someone else there.
+    const artistId = isTidal(currentTrack)
+      ? currentTrack?.artist?.id
+      : undefined;
     if (!artistId) {
       setBio(null);
       return;
@@ -1858,7 +1894,15 @@ export default function NowPlayingDrawer() {
 
           {/* Tab content — only active tab mounted (Vaul pattern: always mounted, CSS-controlled visibility) */}
           <div className="flex-1 overflow-hidden relative">
-            {activeTab === "queue" && <QueueTabWrapper />}
+            {activeTab === "queue" &&
+              (isSpotify(currentTrack) ? (
+                <>
+                  <SpotifyQueue />
+                  <WaitingQueues />
+                </>
+              ) : (
+                <QueueTabWrapper />
+              ))}
             {activeTab === "suggested" && (
               <div className="absolute inset-0 overflow-y-auto px-6 py-4 scrollbar-thin scrollbar-thumb-th-button scrollbar-track-transparent">
                 <SuggestedTab />

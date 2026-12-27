@@ -127,6 +127,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.29.1" date="2026-12-27">
+      <description>
+        <p>Each music service keeps its own session, queue and settings apart. Builds without the optional Spotify engine, such as the published packages, no longer mention it anywhere.</p>
+      </description>
+    </release>
+    <release version="0.29.0" date="2026-12-27">
+      <description>
+        <p>Sort your Deezer playlists by last modified, last played or name. In builds with the optional Spotify engine: the position now follows what you hear, jumps made in the Spotify app are heard quickly, and the quality that really plays is always shown, with 16 or 24-bit for lossless.</p>
+      </description>
+    </release>
     <release version="0.28.0" date="2026-11-23">
       <description>
         <p>Deezer Hi-Fi / Hi-Res Lossless up to 24-bit / 192 kHz (FLAC STREAMINFO detection and live Signal Path sync), track radio and suggested tracks, artist radio, full Deezer playlist management (edit, delete, remove tracks, filter), library tabs (Playlists, Albums, Artists), and Deezer Charts.</p>

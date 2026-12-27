@@ -15,7 +15,7 @@ import {
 import { authTokensAtom } from "../atoms/auth";
 import { deezerFavoriteTrackIdsAtom } from "../atoms/deezer";
 import { deezerSetFavoriteTrack } from "../api/deezer";
-import { isDeezer } from "../lib/provider";
+import { matchProvider } from "../lib/provider";
 import { deletedPlaylistIdsAtom } from "../atoms/playlists";
 import {
   addTrackToFavoritesCache,
@@ -35,6 +35,10 @@ import type {
   ArtistDetail,
   FavoriteMix,
 } from "../types";
+
+const NONE = new Set<number>();
+const notOnSpotify = () =>
+  Promise.reject(new Error("Spotify favourites are changed in its app"));
 
 export function useFavorites() {
   const [favoriteTrackIds, setFavoriteTrackIds] = useAtom(favoriteTrackIdsAtom);
@@ -84,15 +88,16 @@ export function useFavorites() {
   /** Whether `track` is in the Loved tracks of the service it comes from. */
   const isTrackFavorite = useCallback(
     (track: Track): boolean =>
-      isDeezer(track)
-        ? deezerFavoriteTrackIds.has(track.id)
-        : favoriteTrackIds.has(track.id),
+      matchProvider(track, {
+        tidal: () => favoriteTrackIds,
+        deezer: () => deezerFavoriteTrackIds,
+        spotify: () => NONE,
+      }).has(track.id),
     [deezerFavoriteTrackIds, favoriteTrackIds],
   );
 
-  const addFavoriteTrack = useCallback(
+  const addTidalFavorite = useCallback(
     async (trackId: number, track?: Track): Promise<void> => {
-      if (isDeezer(track)) return setDeezerFavorite(trackId, true);
       if (!authTokens?.user_id) throw new Error("Not authenticated");
       setFavoriteTrackIds((prev: Set<number>) => new Set([...prev, trackId]));
       if (track) addTrackToFavoritesCache(authTokens.user_id, track);
@@ -112,12 +117,11 @@ export function useFavorites() {
         throw error;
       }
     },
-    [authTokens?.user_id, setFavoriteTrackIds, setDeezerFavorite],
+    [authTokens?.user_id, setFavoriteTrackIds],
   );
 
-  const removeFavoriteTrack = useCallback(
-    async (trackId: number, track?: Track): Promise<void> => {
-      if (isDeezer(track)) return setDeezerFavorite(trackId, false);
+  const removeTidalFavorite = useCallback(
+    async (trackId: number): Promise<void> => {
       if (!authTokens?.user_id) throw new Error("Not authenticated");
       setFavoriteTrackIds((prev: Set<number>) => {
         const next = new Set(prev);
@@ -136,7 +140,27 @@ export function useFavorites() {
         throw error;
       }
     },
-    [authTokens?.user_id, setFavoriteTrackIds, setDeezerFavorite],
+    [authTokens?.user_id, setFavoriteTrackIds],
+  );
+
+  const addFavoriteTrack = useCallback(
+    (trackId: number, track?: Track): Promise<void> =>
+      matchProvider(track, {
+        tidal: () => addTidalFavorite(trackId, track),
+        deezer: () => setDeezerFavorite(trackId, true),
+        spotify: notOnSpotify,
+      }),
+    [addTidalFavorite, setDeezerFavorite],
+  );
+
+  const removeFavoriteTrack = useCallback(
+    (trackId: number, track?: Track): Promise<void> =>
+      matchProvider(track, {
+        tidal: () => removeTidalFavorite(trackId),
+        deezer: () => setDeezerFavorite(trackId, false),
+        spotify: notOnSpotify,
+      }),
+    [removeTidalFavorite, setDeezerFavorite],
   );
 
   // ==================== Videos ====================

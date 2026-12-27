@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { render } from "@testing-library/react";
 
+import { spotifyQuality } from "../../lib/spotifyQuality";
+import type { Track } from "../../types";
 import FlowDiagramBody from "./FlowDiagramBody";
 import type {
   SignalPath,
@@ -409,5 +411,48 @@ describe("FlowDiagramBody source and fallback (dsone)", () => {
     );
     expect(text).toContain("DEEZER");
     expect(text).toContain("FLAC 24/192");
+  });
+});
+
+describe("a Spotify source", () => {
+  const text = (tier: string, bitDepth: number | null) => {
+    const source = spotifyQuality(tier, bitDepth);
+    const { container } = render(
+      <FlowDiagramBody
+        sp={normalSp({ decodedFormat: "S24LE" })}
+        streamInfo={{
+          url: "",
+          source,
+          sampleRate: 44100,
+          bitDepth: bitDepth ?? undefined,
+        }}
+        currentTrack={{ id: 1, title: "S", provider: "spotify" } as Track}
+      />,
+    );
+    return container.textContent ?? "";
+  };
+
+  it.each(["low", "normal", "high", "very_high"])(
+    "%s is a lossy source without a bit depth",
+    (tier) => {
+      const shown = text(tier, null);
+      expect(shown).toContain(spotifyQuality(tier, null).text);
+      expect(shown).toContain("lossy source");
+      expect(shown).toContain("LOSSY SOURCE");
+      expect(shown).not.toContain("24/44.1");
+      expect(shown).not.toContain("lossless decompression");
+    },
+  );
+
+  it("does not borrow the decoder's bit depth", () => {
+    expect(text("lossless", null)).toContain("bit depth pending");
+    expect(text("lossless", null)).not.toMatch(/24-BIT|24\/44/);
+    expect(text("lossless", 16)).toContain("16-BIT/44.1 kHz · FLAC");
+    expect(text("lossless", 16)).toContain("16 → 24-bit, lossless padding");
+  });
+
+  it("does not vouch for a source nobody described", () => {
+    expect(text("unknown", null)).toContain("quality not reported");
+    expect(text("unknown", null)).not.toContain("lossless decompression");
   });
 });

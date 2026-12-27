@@ -38,6 +38,7 @@ export function videoToTrack(v: TidalVideo): Track {
  */
 export function formatStreamQuality(info: StreamInfo | null): string {
   if (!info) return "";
+  if (info.source) return info.source.text;
   const parts: string[] = [];
   if (info.bitDepth) parts.push(`${info.bitDepth}-BIT`);
   if (info.sampleRate) {
@@ -141,7 +142,10 @@ export function getItemTitle(item: any): string {
   return "";
 }
 
-export function playlistCountLabel(numberOfTracks?: number, numberOfVideos?: number): string {
+export function playlistCountLabel(
+  numberOfTracks?: number,
+  numberOfVideos?: number,
+): string {
   const t = numberOfTracks ?? 0;
   const v = numberOfVideos ?? 0;
   const parts: string[] = [];

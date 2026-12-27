@@ -17,6 +17,12 @@ import { getAlbumPage } from "../api/tidal";
 import { deezerGetAlbum, deezerSetFavoriteAlbum } from "../api/deezer";
 import { deezerFavoriteAlbumIdsAtom } from "../atoms/deezer";
 import { getDeezerShareUrl } from "../lib/deezerSources";
+import {
+  isTidal,
+  matchProvider,
+  PROVIDER_LABELS,
+  providerOf,
+} from "../lib/provider";
 import { getApiStatus, safeErrorMessage } from "../lib/errorUtils";
 import type { PlayableSource } from "../lib/trackSources";
 import NotFoundPage from "./NotFoundPage";
@@ -45,6 +51,10 @@ import {
   getMediaQualityBadge,
   formatTotalDuration,
 } from "../utils/itemHelpers";
+
+/** Spotify albums have no page here: nothing links to one. */
+const notOnSpotify = () =>
+  Promise.reject(new Error("Spotify albums open in its app"));
 
 interface AlbumViewProps {
   albumId: number;
@@ -91,7 +101,13 @@ export default function AlbumView({
   provider,
   onBack,
 }: AlbumViewProps) {
-  const deezer = provider === "deezer";
+  const service = providerOf({ provider });
+  const from = { provider: service };
+  const sourceType = matchProvider(from, {
+    tidal: () => "album",
+    deezer: () => "deezer-album",
+    spotify: () => "spotify-album",
+  });
   const playSource = usePlaySource();
   const {
     favoriteAlbumIds,
@@ -125,9 +141,11 @@ export default function AlbumView({
   const [deezerFavAlbumIds, setDeezerFavAlbumIds] = useAtom(
     deezerFavoriteAlbumIdsAtom,
   );
-  const albumFavorited = deezer
-    ? deezerFavAlbumIds.has(albumId)
-    : favoriteAlbumIds.has(albumId);
+  const albumFavorited = matchProvider(from, {
+    tidal: () => favoriteAlbumIds,
+    deezer: () => deezerFavAlbumIds,
+    spotify: () => new Set<number>(),
+  }).has(albumId);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,9 +156,14 @@ export default function AlbumView({
       setNotFound(false);
 
       try {
-        const page = deezer
-          ? await loadDeezerAlbumPage(albumId)
-          : (await getAlbumPage(albumId)).page;
+        const page = await matchProvider<Promise<AlbumPageResponse>>(
+          { provider: service },
+          {
+            tidal: async () => (await getAlbumPage(albumId)).page,
+            deezer: () => loadDeezerAlbumPage(albumId),
+            spotify: notOnSpotify,
+          },
+        );
         if (!cancelled) {
           setPageData(page);
         }
@@ -164,7 +187,7 @@ export default function AlbumView({
     return () => {
       cancelled = true;
     };
-  }, [albumId, deezer]);
+  }, [albumId, service]);
 
   const album = pageData?.album ?? null;
   const tracks = pageData?.tracks ?? [];
@@ -189,7 +212,7 @@ export default function AlbumView({
 
   const albumPlayable = (): PlayableSource => ({
     meta: {
-      type: deezer ? "deezer-album" : "album",
+      type: sourceType,
       id: albumId,
       name: album?.title || albumInfo?.title || "Album",
     },
@@ -217,28 +240,35 @@ export default function AlbumView({
 
     setFavoritePending(true);
     try {
-      if (deezer) {
-        const nextFav = !albumFavorited;
-        await deezerSetFavoriteAlbum(albumId, nextFav);
-        setDeezerFavAlbumIds((prev) => {
-          const next = new Set(prev);
-          if (nextFav) next.add(albumId);
-          else next.delete(albumId);
-          return next;
-        });
-        showToast(
-          nextFav
-            ? "Added album to Deezer favorites"
-            : "Removed album from Deezer favorites",
-        );
-      } else if (albumFavorited) {
-        await removeFavoriteAlbum(albumId);
-      } else {
-        await addFavoriteAlbum(albumId, album ?? undefined);
-      }
+      await matchProvider<Promise<void>>(from, {
+        tidal: () =>
+          albumFavorited
+            ? removeFavoriteAlbum(albumId)
+            : addFavoriteAlbum(albumId, album ?? undefined),
+        deezer: async () => {
+          const nextFav = !albumFavorited;
+          await deezerSetFavoriteAlbum(albumId, nextFav);
+          setDeezerFavAlbumIds((prev) => {
+            const next = new Set(prev);
+            if (nextFav) next.add(albumId);
+            else next.delete(albumId);
+            return next;
+          });
+          showToast(
+            nextFav
+              ? "Added album to Deezer favorites"
+              : "Removed album from Deezer favorites",
+          );
+        },
+        spotify: notOnSpotify,
+      });
     } catch (err) {
       console.error("Failed to toggle album favorite:", err);
-      if (deezer) showToast("Failed to update Deezer favorites", "error");
+      if (!isTidal(from))
+        showToast(
+          `Failed to update ${PROVIDER_LABELS[service]} favorites`,
+          "error",
+        );
     } finally {
       setFavoritePending(false);
     }
@@ -275,9 +305,11 @@ export default function AlbumView({
   const handleShare = async () => {
     try {
       await navigator.clipboard.writeText(
-        deezer
-          ? getDeezerShareUrl("album", albumId)
-          : getShareUrl(albumMediaItem),
+        matchProvider(from, {
+          tidal: () => getShareUrl(albumMediaItem),
+          deezer: () => getDeezerShareUrl("album", albumId),
+          spotify: () => "",
+        }),
       );
       showToast("Copied share link to clipboard");
     } catch {
@@ -484,7 +516,7 @@ export default function AlbumView({
           <div className="px-8 py-5 flex items-center justify-between relative z-10">
             <div className="flex items-center gap-3">
               <SourcePlayButton
-                sourceType={deezer ? "deezer-album" : "album"}
+                sourceType={sourceType}
                 sourceId={albumId}
                 onPlay={handlePlayAll}
               />
@@ -506,9 +538,7 @@ export default function AlbumView({
                     : "text-th-text-muted hover:text-th-text-primary"
                 }`}
                 title={
-                  albumFavorited
-                    ? "Remove from favorites"
-                    : "Add to favorites"
+                  albumFavorited ? "Remove from favorites" : "Add to favorites"
                 }
                 aria-label={
                   albumFavorited ? "Unfavorite album" : "Favorite album"
@@ -538,7 +568,7 @@ export default function AlbumView({
                 <span className="text-[11px] font-medium">Share</span>
               </button>
 
-              {!deezer && (
+              {isTidal(from) && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();

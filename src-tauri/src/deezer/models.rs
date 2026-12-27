@@ -765,6 +765,11 @@ mod tests {
         .unwrap();
         assert_eq!(p.uuid, "908622995");
         assert_eq!(p.access_type.as_deref(), Some("UNLISTED"));
+        // The "Last modified" order reads this field.
+        assert_eq!(
+            serde_json::to_value(&p).unwrap()["lastUpdated"],
+            "2024-01-02 03:04:05"
+        );
         assert_eq!(
             p.image.as_deref(),
             Some("https://cdn-images.dzcdn.net/images/cover/abc/1000x1000-000000-80-0-0.jpg")

@@ -16,7 +16,7 @@ import {
 import { currentVideoAtom } from "../atoms/video";
 import { PROXY_SAVED_EVENT } from "../atoms/proxy";
 import type { Track, StreamInfo } from "../types";
-import { isSameTrack, nextTrackCommandFor } from "../lib/provider";
+import { isSameTrack, isSpotify, nextTrackCommandFor } from "../lib/provider";
 
 export type PendingNext = {
   trackId: number;
@@ -65,7 +65,9 @@ export function useGaplessPrefetch(
       !store.get(exclusiveModeAtom) &&
       !store.get(bitPerfectAtom) &&
       !store.get(currentVideoAtom) && // a video is the current item → not audio-gapless
-      !!store.get(currentTrackAtom);
+      !!store.get(currentTrackAtom) &&
+      // Spotify's stream never ends: nothing can follow it in the pipeline.
+      !isSpotify(store.get(currentTrackAtom));
     if (!enabled) {
       await clearSlot();
       return;

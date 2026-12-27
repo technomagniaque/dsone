@@ -300,9 +300,10 @@ export default function PlaylistView({
           setError(safeErrorMessage(err, "Failed to load playlist"));
         }
       } finally {
-        if (generationRef.current !== gen) return;
-        setLoading(false);
-        setSortLoading(false);
+        if (generationRef.current === gen) {
+          setLoading(false);
+          setSortLoading(false);
+        }
       }
     };
 

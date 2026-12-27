@@ -16,7 +16,10 @@ pub mod logging;
 mod mpris;
 mod rate_gate;
 mod scrobble;
+mod settings_file;
 mod signal_path;
+mod storage;
+mod spotify;
 mod pipeline_probe;
 mod theme_config;
 #[cfg(target_os = "linux")]
@@ -37,7 +40,7 @@ use cache::DiskCache;
 use crypto::Crypto;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -249,8 +252,7 @@ pub struct AppState {
     /// installed mid-session becomes visible, which is why those refusals say
     /// to restart. Read it through `host_caps()`.
     pub host_caps: std::sync::Mutex<crate::proxy::HostCaps>,
-    pub settings_path: PathBuf,
-    pub cache_dir: PathBuf,
+    pub storage: Arc<storage::Storage>,
     pub disk_cache: DiskCache,
     pub crypto: Arc<Crypto>,
     pub minimize_to_tray: AtomicBool,
@@ -282,6 +284,10 @@ pub struct AppState {
     pub signal_path: Arc<SignalPathTracker>,
     /// Deezer provider (session, catalogue, loopback stream server).
     pub deezer: Arc<deezer::DeezerClient>,
+    /// Spotify, played by its own player into our audio engine.
+    pub spotify: Arc<spotify::SpotifyEngine>,
+    /// Spotify's catalogue and the user's library (optional).
+    pub spotify_catalog: Arc<spotify::webapi::WebApi>,
 }
 
 /// The config directory, resolvable before `AppState` exists — `main.rs` needs
@@ -306,21 +312,9 @@ pub fn now_secs() -> u64 {
 /// refresh, including the automatic one after a 401 — without it the stored
 /// access token stays stale and each launch burns a 401 before the first
 /// request succeeds.
-fn persist_auth_tokens(path: &Path, crypto: &Crypto, tokens: &AuthTokens) {
-    let mut settings = fs::read(path)
-        .ok()
-        .and_then(|data| crypto.decrypt(&data).ok())
-        .and_then(|plain| serde_json::from_slice::<Settings>(&plain).ok())
-        .unwrap_or_default();
-    settings.auth_tokens = Some(tokens.clone());
-
-    let write = || -> Result<(), SoneError> {
-        let json = serde_json::to_string_pretty(&settings)?;
-        let encrypted = crypto.encrypt(json.as_bytes())?;
-        fs::write(path, encrypted)?;
-        Ok(())
-    };
-    if let Err(e) = write() {
+fn persist_auth_tokens(storage: &storage::Storage, tokens: &AuthTokens) {
+    let saved = storage.update_settings(|s| s.auth_tokens = Some(tokens.clone()));
+    if let Err(e) = saved {
         log::warn!("Failed to persist refreshed auth tokens: {e}");
     }
 }
@@ -332,7 +326,6 @@ impl AppState {
         config_dir.push("dsone");
         fs::create_dir_all(&config_dir).ok();
 
-        let settings_path = config_dir.join("settings.json");
         let cache_dir = config_dir.join("cache");
         fs::create_dir_all(&cache_dir).ok();
 
@@ -347,12 +340,18 @@ impl AppState {
 
         let disk_cache = DiskCache::new(&cache_dir, crypto.clone());
 
+        // Before anything reads a setting or a session.
+        let storage = Arc::new(storage::Storage::open(
+            &config_dir,
+            Arc::clone(&crypto),
+            storage::SEPARATE_STORAGE,
+        ));
+
         // Load preferences from saved settings (decrypt if needed)
-        let mut saved = fs::read(&settings_path)
-            .ok()
-            .and_then(|data| crypto.decrypt(&data).ok())
-            .and_then(|plain| String::from_utf8(plain).ok())
-            .and_then(|s| serde_json::from_str::<Settings>(&s).ok());
+        let mut saved = storage.read_settings().unwrap_or_else(|e| {
+            log::error!("Failed to read the settings, starting with defaults: {e}");
+            None
+        });
 
         // One-shot custom-titlebar migration: existing installs had
         // `decorations: true` (native GTK chrome); silent-flip to false so
@@ -363,14 +362,12 @@ impl AppState {
                 log::info!("[migration] custom-titlebar v1: flipping decorations to false");
                 s.decorations = false;
                 s.titlebar_migration_v1 = true;
-                if let Ok(json) = serde_json::to_string_pretty(s) {
-                    if let Ok(encrypted) = crypto.encrypt(json.as_bytes()) {
-                        if let Err(e) = fs::write(&settings_path, encrypted) {
-                            log::warn!(
-                                "[migration] failed to persist titlebar_migration_v1: {e}"
-                            );
-                        }
-                    }
+                let saved = storage.update_readable_settings(|saved| {
+                    saved.decorations = false;
+                    saved.titlebar_migration_v1 = true;
+                });
+                if let Err(e) = saved {
+                    log::warn!("[migration] failed to persist titlebar_migration_v1: {e}");
                 }
             }
         }
@@ -386,34 +383,14 @@ impl AppState {
                     "[migration] proxy was enabled with no host or port; disabling it \
                      so the app is not blocked by settings a previous version accepted"
                 );
-                if let Ok(json) = serde_json::to_string_pretty(s) {
-                    if let Ok(encrypted) = crypto.encrypt(json.as_bytes()) {
-                        if let Err(e) = fs::write(&settings_path, encrypted) {
-                            log::warn!("[migration] failed to persist the proxy migration: {e}");
-                        }
-                    }
+                let proxy = s.proxy.clone();
+                if let Err(e) = storage.update_readable_settings(|saved| saved.proxy = proxy) {
+                    log::warn!("[migration] failed to persist the proxy migration: {e}");
                 }
             }
         }
 
-        // Eager migration: if settings exist but aren't encrypted, re-save encrypted
-        if settings_path.exists() {
-            if let Ok(raw) = fs::read(&settings_path) {
-                if !crypto::is_encrypted(&raw) {
-                    if let Some(ref settings) = saved {
-                        if let Ok(json) = serde_json::to_string_pretty(settings) {
-                            if let Ok(encrypted) = crypto.encrypt(json.as_bytes()) {
-                                if let Err(e) = fs::write(&settings_path, encrypted) {
-                                    log::warn!("Failed to migrate settings to encrypted: {e}");
-                                } else {
-                                    log::info!("Migrated settings.json to encrypted format");
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        storage.encrypt_settings();
 
         let minimize_to_tray = saved.as_ref().map(|s| s.minimize_to_tray).unwrap_or(false);
         let decorations = saved.as_ref().map(|s| s.decorations).unwrap_or(false);
@@ -504,17 +481,16 @@ impl AppState {
 
         let mut tidal_client = TidalClient::new(proxied_http.clone());
         tidal_client.set_token_persist({
-            let settings_path = settings_path.clone();
-            let crypto = Arc::clone(&crypto);
+            let storage = Arc::clone(&storage);
             Arc::new(move |tokens: &AuthTokens| {
-                persist_auth_tokens(&settings_path, &crypto, tokens);
+                persist_auth_tokens(&storage, tokens);
             })
         });
 
         let deezer = Arc::new(deezer::DeezerClient::new(
             proxied_http.clone(),
             Arc::clone(&crypto),
-            config_dir.join("deezer_session.bin"),
+            storage.deezer_session(),
             &saved
                 .as_ref()
                 .map(|s| s.deezer_quality.clone())
@@ -523,7 +499,21 @@ impl AppState {
         let deezer_reporter =
             deezer::listen_reporter::DeezerListenReporter::new(Arc::clone(&deezer));
 
+        let spotify = Arc::new(spotify::SpotifyEngine::new(
+            &config_dir,
+            Arc::clone(&crypto),
+            proxied_http.clone(),
+            Arc::new(commands::spotify::AppHost(app_handle.clone())),
+        ));
+        let spotify_catalog = Arc::new(spotify::webapi::WebApi::new(
+            &config_dir,
+            Arc::clone(&crypto),
+            proxied_http.clone(),
+        ));
+
         Self {
+            spotify,
+            spotify_catalog,
             deezer,
             deezer_reporter,
             audio_player,
@@ -531,8 +521,7 @@ impl AppState {
             tidal_client: Mutex::new(tidal_client),
             proxied_http,
             host_caps: std::sync::Mutex::new(host_caps),
-            settings_path,
-            cache_dir,
+            storage,
             disk_cache,
             crypto,
             minimize_to_tray: AtomicBool::new(minimize_to_tray),
@@ -596,62 +585,14 @@ impl AppState {
     }
 
     pub fn load_settings(&self) -> Option<Settings> {
-        let data = fs::read(&self.settings_path).ok()?;
-        let plain = self.crypto.decrypt(&data).ok()?;
-        let text = String::from_utf8(plain).ok()?;
-        serde_json::from_str(&text).ok()
+        self.storage.read_settings().unwrap_or_else(|e| {
+            log::error!("Failed to read the settings: {e}");
+            None
+        })
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<(), SoneError> {
-        let json = serde_json::to_string_pretty(settings)?;
-        let encrypted = self.crypto.encrypt(json.as_bytes())?;
-        // Write a sibling file, then rename over the old one: a crash or a
-        // full disk mid-write must not leave a truncated settings file, which
-        // `load_settings` would read as "no settings" and every setter would
-        // then overwrite with defaults.
-        let tmp = self.settings_path.with_extension("tmp");
-        {
-            let mut f = fs::File::create(&tmp)?;
-            std::io::Write::write_all(&mut f, &encrypted)?;
-            f.sync_all()?;
-        }
-        fs::rename(&tmp, &self.settings_path)?;
-        Ok(())
-    }
-
-    // ---- Persistent state (not cache — survives restarts) ----
-
-    pub fn read_state_file(&self, name: &str) -> Option<String> {
-        let path = self.cache_dir.join(name);
-        let data = match fs::read(&path) {
-            Ok(d) => d,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                log::warn!("Failed to read state file {name}: {e}");
-                return None;
-            }
-        };
-        let plain = match self.crypto.decrypt(&data) {
-            Ok(p) => p,
-            Err(e) => {
-                log::warn!("Failed to decrypt state file {name}: {e}");
-                return None;
-            }
-        };
-        match String::from_utf8(plain) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                log::warn!("State file {name} contains invalid UTF-8: {e}");
-                None
-            }
-        }
-    }
-
-    pub fn write_state_file(&self, name: &str, content: &str) -> Result<(), SoneError> {
-        let path = self.cache_dir.join(name);
-        let encrypted = self.crypto.encrypt(content.as_bytes())?;
-        fs::write(&path, encrypted)?;
-        Ok(())
+        self.storage.write_settings(settings)
     }
 }
 
@@ -726,6 +667,12 @@ pub fn run() {
                         log::warn!("[deezer] stream server not started: {e}");
                     }
                 });
+            }
+
+            // Start Spotify in background, when the user set it up.
+            {
+                let spotify = app.state::<AppState>().spotify.clone();
+                tauri::async_runtime::spawn(async move { spotify.autostart().await });
             }
 
             // Start Overlay server in background (if enabled).
@@ -1137,6 +1084,31 @@ pub fn run() {
             // playback
             commands::playback::play_tidal_track,
             commands::playback::set_next_track,
+            // spotify
+            commands::spotify::spotify_get_state,
+            commands::spotify::spotify_install,
+            commands::spotify::spotify_save_key,
+            commands::spotify::spotify_set_enabled,
+            commands::spotify::spotify_start,
+            commands::spotify::spotify_play,
+            commands::spotify::spotify_resume,
+            commands::spotify::spotify_release,
+            commands::spotify::spotify_next,
+            commands::spotify::spotify_previous,
+            commands::spotify::spotify_set_shuffle,
+            commands::spotify::spotify_set_repeat,
+            commands::spotify_catalog::spotify_catalog_connection,
+            commands::spotify_catalog::spotify_catalog_connect,
+            commands::spotify_catalog::spotify_catalog_cancel,
+            commands::spotify_catalog::spotify_catalog_disconnect,
+            commands::spotify_catalog::spotify_catalog_search,
+            commands::spotify_catalog::spotify_catalog_collection,
+            commands::spotify_catalog::spotify_catalog_tracks,
+            commands::spotify_catalog::spotify_catalog_artist,
+            commands::spotify_catalog::spotify_catalog_artist_albums,
+            commands::spotify_catalog::spotify_catalog_saved,
+            commands::spotify_catalog::spotify_catalog_contains,
+            commands::spotify_catalog::spotify_catalog_set_saved,
             // deezer
             commands::deezer::deezer_login,
             commands::deezer::start_deezer_login_window,
@@ -1275,6 +1247,7 @@ pub fn run() {
                 let state = app.state::<AppState>();
                 state.discord.send(crate::discord::DiscordCommand::Disconnect);
                 tauri::async_runtime::block_on(async {
+                    state.spotify.stop().await;
                     state.idle_inhibitor.lock().await.uninhibit().await;
                     state.scrobble_manager.flush().await;
                     state.tidal_reporter.flush().await;

@@ -16,7 +16,7 @@ fi
 
 mkdir -p "$OUTDIR"
 
-echo "=== Building .deb in Docker (Ubuntu 22.04) ==="
+echo "=== Building .deb in Docker (Ubuntu 24.04) ==="
 echo ""
 
 echo "Building Docker image..."
