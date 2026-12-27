@@ -445,9 +445,10 @@ describe("a Spotify source", () => {
   );
 
   it("does not borrow the decoder's bit depth", () => {
-    expect(text("lossless", null)).toContain("bit depth not known yet");
+    expect(text("lossless", null)).toContain("bit depth pending");
     expect(text("lossless", null)).not.toMatch(/24-BIT|24\/44/);
-    expect(text("lossless", 16)).toContain("16-BIT 44.1 kHz");
+    expect(text("lossless", 16)).toContain("16-BIT/44.1 kHz · FLAC");
+    expect(text("lossless", 16)).toContain("16 → 24-bit, lossless padding");
   });
 
   it("does not vouch for a source nobody described", () => {

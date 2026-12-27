@@ -76,7 +76,14 @@ const QualityBadge = memo(function QualityBadge({
     <>
       {detail && (
         <span className="text-[9px] text-th-text-faint font-medium tracking-wide inline">
-          {detail}
+          {source?.short ? (
+            <>
+              <span className="max-[900px]:hidden">{detail}</span>
+              <span className="hidden max-[900px]:inline">{source.short}</span>
+            </>
+          ) : (
+            detail
+          )}
         </span>
       )}
       <span

@@ -446,6 +446,8 @@ export interface SourceQuality {
   name: string;
   /** Short: a bitrate, or a sample format. May be empty. */
   detail: string;
+  /** The part of `detail` to keep when there is little room. */
+  short?: string;
   /** Name and detail, in full. */
   text: string;
   /** null: not reported. */

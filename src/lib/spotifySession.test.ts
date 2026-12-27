@@ -118,15 +118,13 @@ describe("spotifyStreamInfo", () => {
   it("gives the bit depth of a lossless source once Soloist knows it", () => {
     expect(q("lossless")).toMatchObject({ audioQuality: "LOSSLESS" });
     expect(q("lossless").bitDepth).toBeUndefined();
-    expect(q("lossless").source?.text).toBe(
-      "LOSSLESS · 44.1 kHz, bit depth not known yet",
-    );
+    expect(q("lossless").source?.text).toBe("LOSSLESS · bit depth pending");
     expect(q("lossless", 16).source).toMatchObject({
-      text: "LOSSLESS · 16-BIT 44.1 kHz",
+      text: "LOSSLESS · 16-BIT/44.1 kHz · FLAC",
       lossy: false,
     });
     expect(q("lossless", 24).bitDepth).toBe(24);
-    expect(q("lossless", 24).codec).toBeUndefined();
+    expect(q("lossless", 24).codec).toBe("FLAC");
   });
 
   it("says when nothing is reported", () => {
@@ -182,9 +180,9 @@ describe("applySpotifyState", () => {
     at("very_high", null);
     expect(text()).toBe("VERY HIGH · ~320 kbit/s");
     at("lossless", null);
-    expect(text()).toContain("not known yet");
+    expect(text()).toContain("pending");
     at("lossless", 24);
-    expect(text()).toBe("LOSSLESS · 24-BIT 44.1 kHz");
+    expect(text()).toBe("LOSSLESS · 24-BIT/44.1 kHz · FLAC");
   });
 
   it("takes the title when it comes after the track", () => {

@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -67,10 +67,10 @@ describe("SpotifyQualityTable", () => {
       expect(current()[0]).toContain(name);
       if (tier !== "lossless") expect(current()[0]).toContain(detail);
     }
-    expect(container.textContent).toContain("Bit depth not known yet");
+    expect(container.textContent).toContain("bit depth pending");
     expect(container.textContent).not.toContain("choose Lossless");
     report("lossless", 24);
-    expect(current()[0]).toContain("24-BIT 44.1 kHz");
+    expect(current()[0]).toContain("24-BIT/44.1 kHz · FLAC");
     report("low");
     expect(container.textContent).toContain("dsone (test), and choose");
   });
@@ -89,24 +89,35 @@ describe("SpotifyQualityTable", () => {
   });
 });
 
+/** What shows in a window wide enough: jsdom applies no style. */
+const wide = (container: HTMLElement) => {
+  const copy = container.cloneNode(true) as HTMLElement;
+  copy.querySelector(".max-\\[900px\\]\\:inline")?.remove();
+  return copy.textContent;
+};
+
 describe("the player bar's badge", () => {
   it("shows level and bitrate without a click, and follows changes", () => {
     const { report, container } = show(<QualityBadge onClick={() => {}} />);
     expect(container.textContent).toBe("~160 kbit/sHIGH");
     report("lossless");
-    expect(container.textContent).toBe("44.1 kHzLOSSLESS");
-    expect(screen.getByRole("button").title).toContain("not known yet");
+    expect(wide(container)).toBe("bit depth pendingLOSSLESS");
     report("lossless", 16);
-    expect(container.textContent).toBe("16-BIT 44.1 kHzLOSSLESS");
+    expect(wide(container)).toBe("16-BIT/44.1 kHz · FLACLOSSLESS");
+    report("lossless", 24);
+    expect(wide(container)).toBe("24-BIT/44.1 kHz · FLACLOSSLESS");
     report("unknown");
     expect(container.textContent).toBe("QUALITY NOT REPORTED");
   });
 
-  it("keeps its width when the window is narrow", () => {
-    const { container } = show(<QualityBadge onClick={() => {}} />);
+  it("keeps level and bit depth when the window is narrow", () => {
+    const { report, container } = show(<QualityBadge onClick={() => {}} />);
     const { className } = container.querySelector("button")!;
     expect(className).toContain("shrink-0");
     expect(className).toContain("whitespace-nowrap");
+    report("lossless", 16);
+    container.querySelector(".max-\\[900px\\]\\:hidden")!.remove();
+    expect(container.textContent).toBe("16-BITLOSSLESS");
   });
 
   it("is unchanged for the other services", () => {
@@ -152,7 +163,7 @@ describe("the signal path window", () => {
     expect(container.textContent).toContain("Spotify quality");
     report("lossless", 16);
     expect(container.textContent).toContain(
-      "LOSSLESS · 16-BIT 44.1 kHz reaches your DAC untouched",
+      "LOSSLESS · 16-BIT/44.1 kHz · FLAC reaches your DAC untouched",
     );
   });
 });

@@ -36,9 +36,6 @@ export default function SpotifyQualityTable() {
       {now?.lossy === null && (
         <p className="mt-2 text-th-text-muted">Quality not reported.</p>
       )}
-      {now?.lossy === false && !bitDepth && (
-        <p className="mt-2 text-th-text-muted">Bit depth not known yet.</p>
-      )}
       {now?.lossy && (
         <p className="mt-2 text-th-text-muted">
           For lossless: in the Spotify app, open the devices icon, then the
@@ -46,8 +43,8 @@ export default function SpotifyQualityTable() {
         </p>
       )}
       <p className="mt-1 text-[11px] text-th-text-faint">
-        Bitrates are Spotify&apos;s own figures. Soloist reports the level, not
-        the codec.
+        Bitrates are Spotify&apos;s own figures. Nothing says which codec the
+        compressed levels use.
       </p>
     </section>
   );

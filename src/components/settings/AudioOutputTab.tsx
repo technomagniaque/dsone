@@ -19,6 +19,7 @@ import {
   type AudioOutputConfig,
   type PipewireSink,
 } from "../../lib/audioOutput";
+import { spotifyStateAtom } from "../../atoms/spotify";
 import Toggle from "../Toggle";
 import SettingRow from "./SettingRow";
 
@@ -71,6 +72,7 @@ export default function AudioOutputTab() {
   const bitPerfect = useAtomValue(bitPerfectAtom);
   const [exclusiveDevice, setExclusiveDevice] = useAtom(exclusiveDeviceAtom);
   const signalPath = useAtomValue(signalPathAtom);
+  const withSpotify = useAtomValue(spotifyStateAtom).supported;
   const { setBitPerfect } = usePlaybackActions();
 
   const [cfg, setCfg] = useState<AudioOutputConfig>(DEFAULT_AUDIO_OUTPUT);
@@ -283,7 +285,11 @@ export default function AudioOutputTab() {
         </SettingRow>
         <SettingRow
           title="ALSA buffer"
-          subtitle="Larger buffers survive system load better; smaller ones react faster"
+          subtitle={`Larger buffers survive system load better; smaller ones react faster.${
+            withSpotify
+              ? " For Spotify, dsone fills at most 150 ms of it (or two periods, if longer), so that jumps made in the Spotify app are heard at once."
+              : ""
+          }`}
           disabled={!exclusiveMode}
         >
           <Choice

@@ -204,9 +204,13 @@ export default function FlowDiagramBody({
         }
       : {
           state: "pristine",
-          caption: sourceCodec
-            ? `${sourceCodec} → PCM`
-            : "lossless decompression",
+          // 16-bit audio carried in 24 bits: zeros added, nothing changed.
+          caption:
+            source && sourceBits && decodedBits && decodedBits > sourceBits
+              ? `${sourceBits} → ${decodedBits}-bit, lossless padding`
+              : sourceCodec
+                ? `${sourceCodec} → PCM`
+                : "lossless decompression",
           alterations: [],
         };
 
