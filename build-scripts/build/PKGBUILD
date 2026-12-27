@@ -4,7 +4,7 @@
 # Arch Linux / CachyOS package for dsone. Repackages the .deb produced by
 # `pnpm tauri build --bundles deb` (Tauri cannot emit pacman packages itself).
 pkgname=dsone
-pkgver=0.28.0
+pkgver=0.29.0
 pkgrel=1
 pkgdesc="Unofficial Deezer and TIDAL desktop client with bit-perfect audio (fork of SONE)"
 arch=('x86_64')
@@ -20,7 +20,6 @@ depends=(
     'gst-plugins-bad'
     'gst-libav'
     'gst-plugin-pipewire'
-    'libpipewire'
     'libsecret'
     'alsa-lib'
     'librsvg'
@@ -28,7 +27,6 @@ depends=(
     'libpulse'
 )
 optdepends=(
-    'wireplumber: Spotify, played through PipeWire'
     'pipewire-pulse: PulseAudio compatibility for normal (non-exclusive) output'
 )
 

@@ -12,7 +12,7 @@ const ID: &str = "2up3OPMp9Tb4dAKM2erWXQ";
 
 type Script = Arc<Mutex<VecDeque<(u16, &'static str, String)>>>;
 
-struct Fake {
+pub struct Fake {
     base: String,
     script: Script,
     seen: Arc<Mutex<Vec<String>>>,
@@ -43,7 +43,7 @@ async fn read_http(s: &mut TcpStream) -> String {
 }
 
 impl Fake {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         let (script, seen) = (Script::default(), Arc::<Mutex<Vec<String>>>::default());
@@ -70,7 +70,7 @@ impl Fake {
         Self { base, script, seen }
     }
 
-    fn answer(&self, status: u16, headers: &'static str, body: impl ToString) -> &Self {
+    pub fn answer(&self, status: u16, headers: &'static str, body: impl ToString) -> &Self {
         self.script
             .lock()
             .unwrap()
@@ -86,7 +86,7 @@ impl Fake {
         self.answer(200, "", v)
     }
 
-    fn requests(&self) -> Vec<String> {
+    pub fn requests(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
     }
 
@@ -104,7 +104,7 @@ impl Fake {
     }
 
     /// Already connected; `expires` in seconds from now.
-    fn connected(&self, dir: &Path, expires: u64) -> WebApi {
+    pub fn connected(&self, dir: &Path, expires: u64) -> WebApi {
         let api = self.api(dir);
         api.replace(
             Saved {
@@ -113,6 +113,7 @@ impl Fake {
                     access: "ACCESS-1".into(),
                     refresh: "REFRESH-1".into(),
                     expires: now() + expires,
+                    scope: SCOPES.into(),
                 }),
             },
             false,
@@ -500,6 +501,81 @@ async fn saving_uses_the_common_library_and_refreshes_it() {
         api.set_saved(&format!("spotify:playlist:{ID}"), true).await,
         Err(Error::Invalid)
     );
+}
+
+fn device(id: &str, name: &str, active: bool, restricted: bool) -> Value {
+    json!({"id": id, "name": name, "is_active": active, "is_restricted": restricted})
+}
+
+#[tokio::test]
+async fn an_album_starts_at_the_chosen_track_on_this_device_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::start().await;
+    let api = fake.connected(dir.path(), 3600);
+    let (album, track) = (format!("spotify:album:{ID}"), format!("spotify:track:{ID}"));
+    fake.answer(
+        200,
+        "",
+        json!({"devices": [device("phone", "Phone", true, false), device("a/b", "dsone", false, false)]}),
+    )
+    .answer(204, "", "");
+    let id = api.device("dsone").await.unwrap();
+    api.start_at(&id, &album, &track).await.unwrap();
+    let r = fake.requests();
+    assert!(r[0].starts_with("GET /me/player/devices "));
+    assert!(r[1].starts_with("PUT /me/player/play?device_id=a%2Fb "));
+    let body: Value = serde_json::from_str(r[1].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(
+        body,
+        json!({"context_uri": album, "offset": {"uri": track}})
+    );
+    // Only albums and playlists have a starting point, and it is an item.
+    for (context, item) in [
+        (format!("spotify:artist:{ID}"), track.clone()),
+        (album.clone(), album.clone()),
+        ("spotify:album:x".into(), track.clone()),
+    ] {
+        let r = api.start_at(&id, &context, &item).await;
+        assert_eq!(r, Err(Error::Invalid));
+    }
+    assert_eq!(fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn an_uncertain_or_closed_device_is_never_commanded() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::start().await;
+    let api = fake.connected(dir.path(), 3600);
+    let list = |d: Vec<Value>| json!({ "devices": d });
+    let on = device("1", "dsone", true, false);
+    let off = device("2", "dsone", false, false);
+    let no_id = json!({"id": null, "name": "dsone", "is_active": true});
+    fake.answer(200, "", list(vec![off.clone(), on.clone()]))
+        .answer(200, "", list(vec![off.clone(), off]))
+        .answer(200, "", list(vec![device("3", "dsone", true, true)]))
+        .answer(200, "", list(vec![no_id]))
+        .answer(200, "", list(vec![device("4", "Phone", true, false)]));
+    assert_eq!(api.device("dsone").await, Ok("1".into()));
+    for _ in 0..4 {
+        assert!(matches!(api.device("dsone").await, Err(Error::Device(_))));
+    }
+}
+
+#[tokio::test]
+async fn a_library_connected_before_this_permission_keeps_working() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::start().await;
+    let api = fake.connected(dir.path(), 3600);
+    let mut saved = api.lock().saved.clone();
+    // As an earlier dsone wrote it.
+    let mut old = serde_json::to_value(&saved).unwrap();
+    old["tokens"].as_object_mut().unwrap().remove("scope");
+    saved = serde_json::from_value(old).unwrap();
+    api.replace(saved, false).unwrap();
+    assert_eq!(api.device("dsone").await, Err(Error::Permission));
+    assert!(fake.requests().is_empty());
+    let c = api.connection();
+    assert!(c.connected && !c.consent_needed);
 }
 
 #[tokio::test]

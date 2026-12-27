@@ -1,5 +1,12 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, Heart, Loader2, Music, Play } from "lucide-react";
+import {
+  CircleCheck,
+  CirclePlus,
+  ExternalLink,
+  Loader2,
+  Music,
+  Play,
+} from "lucide-react";
 import type { CatalogEntry, CatalogPage } from "../../../api/spotifyCatalog";
 import ExplicitBadge from "../../ExplicitBadge";
 import MediaCard from "../../MediaCard";
@@ -38,7 +45,8 @@ export function Failure({
   );
 }
 
-/** Artwork as Spotify supplies it: whole, nothing drawn over it. */
+/** Artwork as Spotify supplies it: whole, nothing drawn over it, corners of
+ *  4px (8px when large). */
 export function Cover({
   entry,
   className,
@@ -51,7 +59,7 @@ export function Cover({
       src={entry.cover}
       alt=""
       loading="lazy"
-      className={`object-contain ${className}`}
+      className={`object-contain rounded ${className}`}
     />
   ) : (
     <span
@@ -62,29 +70,32 @@ export function Cover({
   );
 }
 
-/** Spotify asks for a way back to it wherever its content is shown. */
+/** Spotify asks for a way back to it wherever its content is shown, in these
+ *  words. Its logo is not here: its licence does not let us pass it on. */
 export function SpotifyLink({
   entry,
   label = false,
 }: {
-  entry: CatalogEntry;
+  entry: Pick<CatalogEntry, "name"> & { link: string | null };
   label?: boolean;
 }) {
-  if (!entry.link) return null;
+  const { link } = entry;
+  if (!link) return null;
   return (
     <button
       type="button"
-      aria-label={`Open ${entry.name} in Spotify`}
-      title="Open in Spotify"
-      onClick={() => void openUrl(entry.link).catch(() => {})}
+      aria-label={`Listen on Spotify: ${entry.name}`}
+      title="Listen on Spotify"
+      onClick={() => void openUrl(link).catch(() => {})}
       className="flex items-center gap-1.5 text-[12.5px] text-th-text-muted hover:text-th-text-primary"
     >
       <ExternalLink size={14} />
-      {label && "Open in Spotify"}
+      {label && "Listen on Spotify"}
     </button>
   );
 }
 
+/** Always a "+", never a heart: Spotify's rule. */
 export function SaveButton({
   entry,
   saved,
@@ -103,7 +114,7 @@ export function SaveButton({
       onClick={() => onToggle(entry.uri)}
       className={saved ? "text-th-accent" : "text-th-text-muted"}
     >
-      <Heart size={16} fill={saved ? "currentColor" : "none"} />
+      {saved ? <CircleCheck size={16} /> : <CirclePlus size={16} />}
     </button>
   );
 }
@@ -118,9 +129,11 @@ const duration = (ms: number) => {
 function TrackRows({
   tracks,
   fromLibrary,
+  within,
 }: {
   tracks: CatalogEntry[];
   fromLibrary?: boolean;
+  within?: string;
 }) {
   const { play, open } = useCatalogActions();
   const { saved, toggle } = useSaved(tracks, fromLibrary);
@@ -138,7 +151,8 @@ function TrackRows({
                 type="button"
                 disabled={!t.playable}
                 aria-label={`Play ${t.name}`}
-                onClick={() => play(t)}
+                title={t.name}
+                onClick={() => play(t, within)}
                 className="text-[13px] text-th-text-primary truncate hover:underline disabled:no-underline"
               >
                 {t.name || "Unknown title"}
@@ -167,6 +181,7 @@ function TrackRows({
           {t.album?.id && (
             <button
               type="button"
+              title={t.album.name}
               onClick={() => open("album", t.album!.id)}
               className="hidden md:block w-1/4 text-left text-[12px] text-th-text-muted truncate hover:underline"
             >
@@ -236,11 +251,14 @@ export function EntryList({
   loadMore,
   empty,
   fromLibrary,
+  within,
 }: {
   first: CatalogPage;
   loadMore: (cursor: string) => Promise<CatalogPage>;
   empty: string;
   fromLibrary?: boolean;
+  /** The album or playlist these tracks are the list of. */
+  within?: string;
 }) {
   const { page, showMore, loading, error } = useMorePages(first, loadMore);
   const items = page?.items ?? [];
@@ -250,7 +268,7 @@ export function EntryList({
       {items.length === 0 && !page?.next ? (
         <p className="text-[13px] text-th-text-muted">{empty}</p>
       ) : rows ? (
-        <TrackRows tracks={items} fromLibrary={fromLibrary} />
+        <TrackRows tracks={items} fromLibrary={fromLibrary} within={within} />
       ) : (
         <Cards entries={items} />
       )}

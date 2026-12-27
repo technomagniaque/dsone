@@ -175,6 +175,10 @@ class Bench:
         pathlib.Path(path).write_bytes(
             base64.b64decode(self.driver("GET", self.session + "/screenshot")))
 
+    def resize(self, width, height):
+        self.driver("POST", self.session + "/window/rect", {"width": width, "height": height})
+        time.sleep(1)
+
     def phone(self, command, **fields):
         """What someone does in the Spotify app, behind dsone's back."""
         port = (self.soloist_dir / "soloist/ws.port").read_text()
@@ -193,6 +197,15 @@ class Bench:
         self.call("set_exclusive_device", device="testcard")
         self.call("set_exclusive_mode", enabled=True)
         self.call("set_bit_perfect", enabled=True)
+
+    def ahead(self, card):
+        """(seconds of audio Soloist has played, seconds of it not heard yet).
+        One track at a time."""
+        last = [e for e in self.soloist_log() if "played" in e][-1]
+        heard = [p for p in card.pieces(max(0, card.total() - RATE)) if p[2] == last["track"]]
+        if not heard:
+            return None
+        return last["played"] / RATE, (last["played"] - heard[-1][3] - heard[-1][1]) / RATE
 
     def soloist_log(self):
         p = self.dir / "soloist.log"

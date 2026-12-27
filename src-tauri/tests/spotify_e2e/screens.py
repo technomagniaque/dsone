@@ -3,6 +3,7 @@
 
 screens.py BINARY FOLDER"""
 
+import json
 import os
 import sys
 import time
@@ -63,6 +64,63 @@ def answer_the_browser(bench):
     urllib.request.urlopen(back, timeout=10).read()
 
 
+def start_from_a_track(bench, s):
+    """A click in a playlist plays that playlist from there, on this device."""
+    bench.js("[...document.querySelectorAll('body *')].find(e =>"
+             " e.children.length === 0 && e.textContent === 'Test playlist 2').click()")
+    time.sleep(2)
+    s.click("Play Test signal 5", 0)
+    track = "spotify:track:" + "t" * 19 + "005"
+    wait_for("the chosen track", lambda: bench.spotify()["playback"]["item"]["uri"] == track, 10)
+    wait_for("its sound", lambda: bench.spotify()["active"], 10)
+    asked = json.loads((bench.dir / "started.json").read_text())
+    if asked != {"context_uri": "spotify:playlist:" + "p" * 19 + "002", "offset": {"uri": track}}:
+        raise AssertionError(asked)
+    if "this track only" in bench.js("return document.body.innerText"):
+        raise AssertionError("it was not started within the playlist")
+    print("a playlist starts at the chosen track", flush=True)
+    s.shot("playlist-from-a-track")
+    s.click("Go back")
+    s.click("Spotify, ")
+
+
+def qualities(bench, s):
+    """Every level Spotify can report, changed while the track plays."""
+    def report(tier, depth=None, **more):
+        bench.phone("test_show", quality={"tier": tier, "source_bit_depth": depth}, **more)
+        time.sleep(0.7)
+
+    def bar():
+        return bench.js("return document.querySelector('.player-bar').innerText")
+
+    for tier, depth, shown in [
+        ("low", None, "~24 kbit/s"), ("normal", None, "~96 kbit/s"),
+        ("high", None, "~160 kbit/s"), ("very_high", None, "~320 kbit/s"),
+        ("lossless", None, "bit depth pending"), ("lossless", 16, "16-BIT/44.1 kHz"),
+        ("lossless", 24, "24-BIT/44.1 kHz"), ("unknown", None, "NOT REPORTED"),
+    ]:
+        report(tier, depth)
+        if shown not in bar():
+            raise AssertionError(f"{tier}: the player bar says {bar()!r}")
+        s.shot(f"quality-{tier.replace('_', '-')}{f'-{depth}' if depth else ''}")
+    report("high")
+    s.click("~160 kbit/s")
+    s.shot("signal-path-high")
+    s.click("SEE THE FULL PATH")
+    s.shot("signal-path-high-full")
+    s.close()
+    bench.resize(900, 700)
+    s.shot("quality-high-narrow")
+    report("lossless", 24)
+    s.shot("quality-lossless-24-narrow")
+    bench.resize(1200, 800)
+    report("high", item={"uri": "spotify:media:0123456789", "entity_type": "unknown"})
+    if "Between tracks" not in bar():
+        raise AssertionError(bar())
+    s.shot("between-tracks")
+    report("lossless", 24)
+
+
 def main():
     binary, folder = sys.argv[1:]
     bench = Bench(binary, folder, scale=2, env={"FAKE_SIGNED_OUT": "1"})
@@ -121,6 +179,8 @@ def main():
         s.click("Spotify, ")
         time.sleep(1)
         s.shot("page-library-playing")
+        qualities(bench, s)
+        start_from_a_track(bench, s)
         s.click("TIDAL, ")
         s.shot("switcher-tidal-shown-spotify-playing")
     finally:

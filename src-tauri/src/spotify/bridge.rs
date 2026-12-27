@@ -36,9 +36,11 @@ const FRAME_IN: usize = 8;
 /// Two channels of packed 24-bit integers, as the engine reads them.
 const FRAME_OUT: usize = 6;
 const QUANTUM: usize = 1024;
-/// Audio kept between PipeWire and the reader (93 ms): enough for jitter, short
-/// enough for pause and skip to stay quick.
-const RESERVE: usize = 4 * QUANTUM * FRAME_OUT;
+/// Audio kept between PipeWire and the reader (46 ms). The player holds more of
+/// it further on; here it only covers jitter between the two.
+const RESERVE: usize = 2 * QUANTUM * FRAME_OUT;
+/// What the bridge accepts beyond that before it drops anything.
+const CAPACITY: usize = 8 * QUANTUM * FRAME_OUT;
 /// Kernel send buffer, for the same reason. Linux doubles the value.
 const SEND_BUFFER: libc::c_int = 16 * 1024;
 /// A cycle that has not come back after this long never will.
@@ -94,7 +96,7 @@ impl Shared {
             inexact += u64::from(!exact);
         }
         let mut q = self.queue.lock().unwrap_or_else(|p| p.into_inner());
-        let room = (RESERVE * 2).saturating_sub(q.len()) / FRAME_OUT * FRAME_OUT;
+        let room = CAPACITY.saturating_sub(q.len()) / FRAME_OUT * FRAME_OUT;
         let taken = out.len().min(room);
         q.extend(&out[..taken]);
         drop(q);
@@ -118,7 +120,9 @@ impl Shared {
         buf.clear();
         // A replaced reader must not take the start of the new stream.
         if self.reader.load(SeqCst) == me {
-            buf.extend(q.drain(..));
+            // One cycle at a time: the rest stays here, where a skip can drop it.
+            let n = q.len().min(QUANTUM * FRAME_OUT);
+            buf.extend(q.drain(..n));
         }
         !buf.is_empty()
     }
@@ -194,6 +198,7 @@ fn serve(mut c: TcpStream, path: &str, s: &Shared) -> std::io::Result<()> {
     }
     let mut words = request.split_whitespace();
     let (method, target) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let (target, pace) = crate::audio::live_pace::find(target);
     if target != path || !(method == "GET" || method == "HEAD") {
         return c.write_all(
             b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -213,9 +218,14 @@ fn serve(mut c: TcpStream, path: &str, s: &Shared) -> std::io::Result<()> {
     let result = (|| {
         c.write_all(&wav_header())?;
         let mut block = Vec::new();
+        let mut sent = pace.as_ref().map_or(0, |p| p.taken());
         while s.reader.load(SeqCst) == me && !s.closing.load(SeqCst) {
-            if s.take(me, &mut block) {
-                // Blocks while the reader is full: that is the clock.
+            // Waits while the player has enough: that is the clock.
+            let room = pace
+                .as_ref()
+                .is_none_or(|p| p.wants_more(sent, Duration::from_millis(200)));
+            if room && s.take(me, &mut block) {
+                sent += block.len() as u64;
                 c.write_all(&block)?;
             } else if has_left(&c)? {
                 break;
@@ -582,7 +592,7 @@ mod tests {
     #[test]
     fn an_overflow_is_counted_and_keeps_whole_frames() {
         let s = Shared::default();
-        let frames = RESERVE * 2 / FRAME_OUT + 10;
+        let frames = CAPACITY / FRAME_OUT + 10;
         s.push(&f32_frames(&vec![0.0; frames * 2]));
         assert_eq!(s.lost.load(SeqCst), 10);
         assert_eq!(s.queue.lock().unwrap().len() % FRAME_OUT, 0);

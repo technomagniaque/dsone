@@ -97,7 +97,12 @@ def long_pause(bench, card):
     mark = card.total()
     bench.phone("play")
     p = heard(card, 4, mark)
-    return {"skipped_frames": p[3] - before[3] - before[1]}
+    # What was still on its way plays first, in a piece of its own.
+    played = sum(q[1] for q in card.pieces(mark) if q[2] == 4 and q[0] < p[0])
+    end = mark if before[0] + before[1] >= mark else before[0] + before[1]
+    skipped = p[3] - before[3] - (end - before[0]) - played
+    assert skipped <= 1024, skipped  # One cycle, cut short by the pause itself.
+    return {"skipped_frames": skipped}
 
 
 def resume_other_queue(bench, card):

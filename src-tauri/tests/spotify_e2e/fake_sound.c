@@ -3,7 +3,12 @@
  *
  *   play TRACK INDEX | pause | resume | stop      (end of input: quit)
  *
- * Prints "T <track>" when a track ends and the next one starts, without a gap.
+ * Prints "T <track>" when a track ends and the next one starts, without a gap,
+ * and "P <frame>" about every 100 ms: how far it has played.
+ *
+ * Like the real Soloist, it fills its buffers on its main loop, which makes the
+ * node asynchronous for PipeWire (node.async = true). FAKE_REALTIME=1 fills
+ * them inside the cycle instead.
  *
  * Usage: fake_sound NODE TRACK_FRAMES */
 #include "signal.h"
@@ -29,6 +34,8 @@ static void on_process(void *data) {
     if (b->requested && b->requested < n) n = b->requested;
     float *out = d->data;
     int changed = 0;
+    static uint32_t since_report;
+    uint64_t now;
     pthread_mutex_lock(&lock);
     for (uint32_t i = 0; i < n; i++, out += 2) {
         if (!playing) {
@@ -42,13 +49,17 @@ static void on_process(void *data) {
             changed = track;
         }
     }
+    now = at;
     pthread_mutex_unlock(&lock);
     d->chunk->offset = 0;
     d->chunk->stride = 8;
     d->chunk->size = n * 8;
     pw_stream_queue_buffer(stream, b);
-    if (changed) {
-        printf("T %d\n", changed);
+    if (changed) printf("T %d\n", changed);
+    since_report += n;
+    if (changed || since_report >= 4410) {
+        since_report = 0;
+        printf("P %llu\n", (unsigned long long)now);
         fflush(stdout);
     }
 }
@@ -106,7 +117,8 @@ int main(int argc, char **argv) {
         pw_main_loop_get_loop(loop), "fake-soloist",
         pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback",
                           PW_KEY_MEDIA_ROLE, "Music", PW_KEY_TARGET_OBJECT, argv[1],
-                          PW_KEY_NODE_NAME, "fake-soloist", "node.dont-fallback", "true", NULL),
+                          PW_KEY_NODE_NAME, "fake-soloist", PW_KEY_NODE_LATENCY, "1024/44100",
+                          "node.dont-fallback", "true", NULL),
         &events, NULL);
     uint8_t buffer[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
@@ -116,7 +128,8 @@ int main(int argc, char **argv) {
                                  .position = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR}))};
     pw_stream_connect(stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
                       PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_INACTIVE |
-                          PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS,
+                          PW_STREAM_FLAG_MAP_BUFFERS |
+                          (getenv("FAKE_REALTIME") ? PW_STREAM_FLAG_RT_PROCESS : 0),
                       params, 1);
     pthread_t reader;
     pthread_create(&reader, NULL, commands, NULL);

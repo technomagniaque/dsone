@@ -440,8 +440,23 @@ export interface Credit {
   contributors: { name: string; id?: number }[];
 }
 
+/** The quality of a source that names a level instead of a codec (Spotify). */
+export interface SourceQuality {
+  tier: string;
+  name: string;
+  /** Short: a bitrate, or a sample format. May be empty. */
+  detail: string;
+  /** The part of `detail` to keep when there is little room. */
+  short?: string;
+  /** Name and detail, in full. */
+  text: string;
+  /** null: not reported. */
+  lossy: boolean | null;
+}
+
 export interface StreamInfo {
   url: string;
+  source?: SourceQuality;
   codec?: string;
   bitDepth?: number;
   sampleRate?: number;

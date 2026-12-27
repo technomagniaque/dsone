@@ -17,6 +17,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
+from websockets.sync.client import connect
 
 import signal_check
 
@@ -79,7 +80,29 @@ def thing(kind, n, name, **more):
     return {"uri": uri, "id": uri.split(":")[2], "name": name, "images": [], **more}
 
 
-def spotify(path):
+def soloist(folder, command=None):
+    """The name the fake Soloist was given; also hands it a command, as Spotify's
+    servers do for a request made through the web API."""
+    data = folder.parent / "config/dsone/services/spotify/soloist"
+    args = pathlib.Path(f"/proc/{(data / 'soloist.pid').read_text()}/cmdline").read_text()
+    if command:
+        with connect(f"ws://127.0.0.1:{(data / 'ws.port').read_text()}") as socket:
+            socket.send(json.dumps({"type": "command", **command}))
+            while json.loads(socket.recv(timeout=5)).get("type") != "command_result":
+                pass
+    words = args.split("\0")
+    return words[words.index("--device-name") + 1]
+
+
+def spotify(path, asked, folder):
+    if path.startswith("/v1/me/player/devices"):
+        return {"devices": [{"id": "phone", "name": "Phone", "is_active": True},
+                            {"id": "here", "name": soloist(folder), "is_active": False}]}
+    if path == "/v1/me/player/play?device_id=here":
+        with open(folder.parent / "started.json", "w") as f:
+            json.dump(asked, f)
+        soloist(folder, {"command": "play", "uri": asked["offset"]["uri"]})
+        return {}
     by = {"artists": [thing("artist", 1, "Made-up Artist")]}
     lists = {
         "playlists": [thing("playlist", n, f"Test playlist {n}", items={"total": 10 * n},
@@ -93,6 +116,15 @@ def spotify(path):
     if path.startswith("/api/token"):
         return {"access_token": "test", "token_type": "Bearer", "expires_in": 3600,
                 "refresh_token": "test"}
+    if m := re.match(r"/v1/(playlist|album)s/\w+?(\d+)$", path):
+        kind, n = m[1], int(m[2])
+        tracks = [t["track"] for t in lists["tracks"]]
+        wrapped = [{"item": t} for t in tracks] if kind == "playlist" else tracks
+        return thing(kind, n, f"Test {kind} {n}", **{
+            "items" if kind == "playlist" else "tracks":
+                {"items": wrapped, "total": len(tracks), "offset": 0, "next": None}})
+    if path.startswith("/v1/me/library/contains"):
+        return [False] * len(path.split("uris=")[1].split("%2C"))
     items = next((v for k, v in lists.items() if path.startswith(f"/v1/me/{k}")), [])
     return {"items": items, "total": len(items), "offset": 0, "next": None,
             "id": "tester", "display_name": "tester"}
@@ -100,9 +132,10 @@ def spotify(path):
 
 class Api(BaseHTTPRequestHandler):
     def reply(self):
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if "spotify.com" in self.headers.get("Host", ""):
-            body = spotify(self.path)
+            asked = json.loads(sent) if sent.startswith(b"{") else None
+            body = spotify(self.path, asked, self.server.folder)
         elif m := re.search(r"/tracks/(\d+)/playbackinfo", self.path):
             manifest = {"urls": [f"http://127.0.0.1:{AUDIO_PORT}/{m[1]}.wav"], "codecs": "flac",
                         "mimeType": "audio/flac", "encryptionType": "NONE"}
@@ -147,6 +180,7 @@ def main():
     for t in (200, 201):
         wav(t)
     api = ThreadingHTTPServer(("127.0.0.1", 443), Api)
+    api.folder = folder
     api.socket = context.wrap_socket(api.socket, server_side=True)
     (folder / "ready").touch()
     api.serve_forever()

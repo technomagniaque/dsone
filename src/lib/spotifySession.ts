@@ -20,6 +20,7 @@ import {
 import type { Lyrics, StreamInfo, Track } from "../types";
 import { notifySeek } from "./playbackPosition";
 import { isSpotify } from "./provider";
+import { spotifyQuality } from "./spotifyQuality";
 
 /** Soloist gives no lyrics. */
 export const NO_LYRICS: Lyrics = { isRightToLeft: false };
@@ -39,15 +40,33 @@ function localId(uri: string): number {
   return (a >>> 0) * 0x100000 + ((b >>> 0) & 0xfffff);
 }
 
+/** The DJ puts things in the queue that are not tracks, often nameless. */
+const isBetweenTracks = (item: SpotifyItem) =>
+  item.uri.startsWith("spotify:media:");
+
+export const spotifyTitle = (item: SpotifyItem): string =>
+  item.name ||
+  (isBetweenTracks(item) ? "Between tracks" : "Title not given by Spotify");
+
+export const spotifyArtists = (item: SpotifyItem): string =>
+  isBetweenTracks(item)
+    ? "Spotify"
+    : item.artists
+        .map((a) => a.name)
+        .filter(Boolean)
+        .join(", ");
+
 /** Artists and albums get id 0: they have no page in dsone, and links are only
  *  drawn for a non-zero id. */
 export function spotifyTrack(item: SpotifyItem): Track {
-  const artists = item.artists.map((a) => ({ id: 0, name: a.name }));
+  const artists = isBetweenTracks(item)
+    ? [{ id: 0, name: "Spotify" }]
+    : item.artists.map((a) => ({ id: 0, name: a.name }));
   return {
     id: localId(item.uri),
     uri: item.uri,
     provider: "spotify",
-    title: item.name,
+    title: spotifyTitle(item),
     artist: artists[0],
     artists,
     album: item.album
@@ -58,22 +77,20 @@ export function spotifyTrack(item: SpotifyItem): Track {
   };
 }
 
-/** What Soloist reports about the source. It names no codec: dsone gets decoded
- *  samples. */
+/** What Soloist reports about the source: dsone itself gets decoded samples. */
 export function spotifyStreamInfo(playback: SpotifyPlayback): StreamInfo {
-  const { tier, bitDepth } = playback.quality;
-  if (tier === "lossless") {
-    return {
-      url: "",
-      bitDepth: bitDepth ?? undefined,
-      sampleRate: 44_100,
-      audioQuality: (bitDepth ?? 0) > 16 ? "HI_RES_LOSSLESS" : "LOSSLESS",
-    };
-  }
+  const source = spotifyQuality(
+    playback.quality.tier,
+    playback.quality.bitDepth,
+  );
+  const lossless = source.lossy === false;
   return {
     url: "",
+    source,
+    bitDepth: (lossless && playback.quality.bitDepth) || undefined,
     sampleRate: 44_100,
-    audioQuality: tier === "unknown" ? undefined : "HIGH",
+    codec: lossless ? "FLAC" : undefined,
+    audioQuality: lossless ? "LOSSLESS" : undefined,
   };
 }
 
@@ -132,17 +149,17 @@ export function applySpotifyState(store: Store, next: SpotifyState): void {
   if (!isSpotify(current)) return;
 
   const changed = !!playback.item && playback.item.uri !== current?.uri;
-  if (changed && playback.item) {
+  // The name may come after the track itself.
+  const described =
+    !changed &&
+    JSON.stringify(playback.item) !== JSON.stringify(prev.playback.item);
+  if ((changed || described) && playback.item) {
     store.set(currentTrackAtom, spotifyTrack(playback.item));
   }
 
   const info = spotifyStreamInfo(playback);
   const shown = store.get(streamInfoAtom);
-  if (
-    entering ||
-    shown?.audioQuality !== info.audioQuality ||
-    shown?.bitDepth !== info.bitDepth
-  ) {
+  if (entering || shown?.source?.text !== info.source?.text) {
     store.set(streamInfoAtom, info);
   }
 
@@ -159,22 +176,10 @@ export function applySpotifyState(store: Store, next: SpotifyState): void {
   }
 }
 
-const TIERS: Record<string, string> = {
-  lossless: "Lossless",
-  very_high: "Very high (compressed)",
-  high: "High (compressed)",
-  normal: "Normal (compressed)",
-  low: "Low (compressed)",
-};
-
 /** The quality really playing, and whether it reached dsone untouched. */
 export function qualityLabel(state: SpotifyState): string {
   const { tier, bitDepth } = state.playback.quality;
-  const parts = [
-    [TIERS[tier] ?? "Quality not known yet", bitDepth && `${bitDepth}-bit`]
-      .filter(Boolean)
-      .join(" "),
-  ];
+  const parts = [spotifyQuality(tier, bitDepth).text];
   if (tier === "lossless" && state.active && state.exact !== null) {
     parts.push(
       state.exact ? "received bit for bit" : "changed before it reached dsone",

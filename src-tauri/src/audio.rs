@@ -8,6 +8,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use tauri::Emitter;
 
+pub(crate) mod live_pace;
+
 /// Read the real GStreamer registry.
 ///
 /// `gst::init()` is idempotent, and `main.rs` sets `GST_PLUGIN_PATH` before
@@ -305,6 +307,8 @@ struct AudioChunk {
     data: Vec<u8>,
     format: PcmFormat,
     generation: u64,
+    /// From a stream produced as it is played: see `LIVE_CARD_MS`.
+    live: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -687,23 +691,44 @@ const BRANCH_QUEUE_NS: u64 = 15_000_000_000;
 const LIVE_BRANCH_QUEUE_NS: u64 = 40_000_000;
 
 /// Chunks a live stream may have waiting for the ALSA writer.
-const LIVE_WRITER_BACKLOG: usize = 4;
+const LIVE_WRITER_BACKLOG: usize = 2;
+/// Audio a live stream keeps in the card at most, or two periods if that is
+/// longer. A smaller buffer chosen in the settings still limits it. A
+/// jump made elsewhere (in the Spotify app) is only heard after what is there.
+const LIVE_CARD_MS: u32 = 120;
 
 fn make_stream_decodebin(uri: &str) -> Result<gst::Element, String> {
     let live = is_live_stream(uri);
+    let (address, pace) = if live {
+        let (address, pace) = live_pace::open(uri);
+        (address, Some(pace))
+    } else {
+        (uri.to_string(), None)
+    };
     let (duration, size) = if live {
         (LIVE_BUFFER_DURATION_NS, LIVE_BUFFER_SIZE_BYTES)
     } else {
         (STREAM_BUFFER_DURATION_NS, STREAM_BUFFER_SIZE_BYTES)
     };
     let decodebin = gst::ElementFactory::make("uridecodebin")
-        .property("uri", uri)
+        .property("uri", &address)
         .property("buffer-duration", duration)
         .property("buffer-size", size)
         .property("use-buffering", !live)
         .build()
         .map_err(|e| format!("Failed to create uridecodebin: {e}"))?;
-    if live {
+    if let Some(pace) = pace {
+        // What leaves the decoder is what the output asked for. A WAV comes out
+        // as it went in: the same bytes, less the header.
+        decodebin.connect_pad_added(move |_, pad| {
+            let pace = Arc::clone(&pace);
+            pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                if let Some(gst::PadProbeData::Buffer(b)) = &info.data {
+                    pace.took(b.size() as u64);
+                }
+                gst::PadProbeReturn::Ok
+            });
+        });
         decodebin.connect("source-setup", false, |args| {
             if let Some(Ok(source)) = args.get(1).map(|v| v.get::<gst::Element>()) {
                 wait_forever(&source);
@@ -1492,6 +1517,26 @@ fn spawn_alsa_writer(
                 Ok(())
             }
 
+            /// Waits for the card to hold less than `most` frames. Leaves for a
+            /// pause, which the caller handles with the next chunk.
+            fn keep_card_short(pcm: &alsa::PCM, most: i64, paused: &AtomicBool, stop: &AtomicBool) {
+                let Ok((size, period)) = pcm.get_params() else { return };
+                let size = size as i64;
+                let most = most.max(2 * period as i64);
+                while !stop.load(Ordering::Acquire) && !paused.load(Ordering::Acquire) {
+                    // An error here is an underrun or a lost card: the write deals with it.
+                    let Ok(free) = pcm.avail_update() else { return };
+                    if size - free as i64 <= most {
+                        return;
+                    }
+                    // It starts by itself only once full.
+                    if pcm.state() == alsa::pcm::State::Prepared && pcm.start().is_err() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(3));
+                }
+            }
+
             fn write_silence(pcm: &alsa::PCM, buf: &[u8], stop: &AtomicBool) -> Result<(), &'static str> {
                 let result = {
                     let io = pcm.io_bytes();
@@ -1691,6 +1736,10 @@ fn spawn_alsa_writer(
                         resolve_pending(&mut pending_promotion_from, &current_fmt);
                         let vol = f32::from_bits(combined_vol.load(Ordering::Relaxed));
                         apply_volume(&mut chunk.data, &current_fmt, vol);
+                        if chunk.live {
+                            let most = i64::from(current_fmt.sample_rate * LIVE_CARD_MS / 1000);
+                            keep_card_short(&pcm, most, &paused, &stop);
+                        }
                         match write_bytes(&pcm, &chunk.data, &current_fmt, &frames_written, &silence_buf, &stop) {
                             Ok(()) => {}
                             Err(WRITE_STOPPED) => break 'main,
@@ -4674,6 +4723,7 @@ fn build_appsink_pipeline(
                         data,
                         format,
                         generation,
+                        live,
                     },
                     &sink_closing,
                     WRITER_SEND_POLL,
@@ -5452,6 +5502,7 @@ mod proxy_source_tests {
                 bytes_per_sample: 2,
             },
             generation,
+            live: false,
         }
     }
 

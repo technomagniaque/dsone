@@ -17,6 +17,7 @@ import {
 } from "../atoms/spotify";
 import { currentVideoAtom } from "../atoms/video";
 import type { QueuedTrack, Track } from "../types";
+import { formatStreamQuality } from "../utils/itemHelpers";
 import { getInterpolatedPosition } from "./playbackPosition";
 import {
   applySpotifyState,
@@ -97,23 +98,43 @@ describe("spotifyTrack", () => {
 });
 
 describe("spotifyStreamInfo", () => {
-  it("shows what Soloist reports, not a guess", () => {
-    const q = (tier: string, bitDepth: number | null) =>
-      spotifyStreamInfo({
-        ...state(true).playback,
-        quality: { tier, bitDepth },
-      });
-    expect(q("lossless", 24)).toMatchObject({
-      bitDepth: 24,
-      sampleRate: 44100,
-      audioQuality: "HI_RES_LOSSLESS",
+  const q = (tier: string, bitDepth: number | null = null) =>
+    spotifyStreamInfo({ ...state(true).playback, quality: { tier, bitDepth } });
+
+  it.each([
+    ["low", "LOW · ~24 kbit/s"],
+    ["normal", "NORMAL · ~96 kbit/s"],
+    ["high", "HIGH · ~160 kbit/s"],
+    ["very_high", "VERY HIGH · ~320 kbit/s"],
+  ])("%s is compressed, and has no bit depth", (tier, text) => {
+    const info = q(tier, 24);
+    expect(info.source).toMatchObject({ tier, text, lossy: true });
+    expect(info.bitDepth).toBeUndefined();
+    expect(info.codec).toBeUndefined();
+    expect(info.audioQuality).toBeUndefined();
+    expect(formatStreamQuality(info)).toBe(text);
+  });
+
+  it("gives the bit depth of a lossless source once Soloist knows it", () => {
+    expect(q("lossless")).toMatchObject({ audioQuality: "LOSSLESS" });
+    expect(q("lossless").bitDepth).toBeUndefined();
+    expect(q("lossless").source?.text).toBe("LOSSLESS · bit depth pending");
+    expect(q("lossless", 16).source).toMatchObject({
+      text: "LOSSLESS · 16-BIT/44.1 kHz · FLAC",
+      lossy: false,
     });
-    expect(q("lossless", 16).audioQuality).toBe("LOSSLESS");
-    expect(q("very_high", null)).toMatchObject({ audioQuality: "HIGH" });
-    // Soloist names no codec, and hands over decoded samples.
-    expect(q("lossless", 24).codec).toBeUndefined();
-    expect(q("very_high", null).codec).toBeUndefined();
-    expect(q("unknown", null).audioQuality).toBeUndefined();
+    expect(q("lossless", 24).bitDepth).toBe(24);
+    expect(q("lossless", 24).codec).toBe("FLAC");
+  });
+
+  it("says when nothing is reported", () => {
+    for (const tier of ["unknown", "something_new"]) {
+      expect(q(tier, 24).source).toMatchObject({
+        text: "QUALITY NOT REPORTED",
+        lossy: null,
+      });
+      expect(q(tier, 24).bitDepth).toBeUndefined();
+    }
   });
 });
 
@@ -148,6 +169,49 @@ describe("applySpotifyState", () => {
     applySpotifyState(store, state(true, { item: next }));
     expect(store.get(currentTrackAtom)?.title).toBe("Next");
     expect(store.get(parkedTrackAtom)).toBe(tidal);
+  });
+
+  it("follows a change of quality within a track", () => {
+    const text = () => store.get(streamInfoAtom)?.source?.text;
+    const at = (tier: string, bitDepth: number | null) =>
+      applySpotifyState(store, state(true, { quality: { tier, bitDepth } }));
+    at("high", null);
+    expect(text()).toBe("HIGH · ~160 kbit/s");
+    at("very_high", null);
+    expect(text()).toBe("VERY HIGH · ~320 kbit/s");
+    at("lossless", null);
+    expect(text()).toContain("pending");
+    at("lossless", 24);
+    expect(text()).toBe("LOSSLESS · 24-BIT/44.1 kHz · FLAC");
+  });
+
+  it("takes the title when it comes after the track", () => {
+    applySpotifyState(
+      store,
+      state(true, { item: item({ name: "", artists: [] }) }),
+    );
+    expect(store.get(currentTrackAtom)?.title).toBe(
+      "Title not given by Spotify",
+    );
+    applySpotifyState(store, state(true));
+    expect(store.get(currentTrackAtom)?.title).toBe("My Song");
+    const shown = store.get(currentTrackAtom);
+    applySpotifyState(store, state(true));
+    expect(store.get(currentTrackAtom)).toBe(shown);
+  });
+
+  it("does not call what Spotify plays between tracks a track", () => {
+    const t = spotifyTrack(
+      item({
+        uri: "spotify:media:abc",
+        kind: "unknown",
+        name: "",
+        artists: [{ uri: "", name: "N/A" }],
+        durationMs: 0,
+      }),
+    );
+    expect(t.title).toBe("Between tracks");
+    expect(t.artist?.name).toBe("Spotify");
   });
 
   it("does not come back over a track the user just started elsewhere", () => {
