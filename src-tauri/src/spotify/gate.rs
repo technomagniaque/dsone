@@ -23,6 +23,8 @@ struct State {
     shut: bool,
     /// The stream is being rebuilt: only its new reader may start the card.
     awaits_reader: bool,
+    /// The next cycle hands over what Soloist prepared before the jump.
+    leftover: bool,
     ticket: u64,
     /// Jumps asked for, and tracks reported, since the gate was last open.
     asked: u32,
@@ -48,6 +50,7 @@ impl Gate {
             let mut s = self.lock();
             s.shut = true;
             s.awaits_reader |= rebuild;
+            s.leftover = true;
             s.ticket += 1;
             s.asked += 1;
             s.ticket
@@ -103,6 +106,7 @@ impl Gate {
             *s = State {
                 ticket,
                 awaits_reader: s.awaits_reader,
+                leftover: s.leftover,
                 ..Default::default()
             };
         }
@@ -127,6 +131,12 @@ impl Gate {
     /// What Soloist plays now is not to be heard.
     pub fn is_shut(&self) -> bool {
         self.lock().shut
+    }
+
+    /// True once after a jump, for the first cycle that comes back.
+    pub fn take_leftover(&self) -> bool {
+        let mut s = self.lock();
+        !s.shut && std::mem::take(&mut s.leftover)
     }
 
     /// The card may run.
@@ -209,6 +219,24 @@ mod tests {
         gate.landed(true);
         assert!(second.await.unwrap() < LAST_REPORT + SOON);
         assert!(gate.lets_through());
+    }
+
+    #[tokio::test]
+    async fn a_jump_leaves_one_cycle_of_the_old_track_behind() {
+        let gate = Arc::new(Gate::default());
+        assert!(!gate.take_leftover());
+        let wait = jump(&gate);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // A cycle that ends while the gate is shut is not that one.
+        assert!(!gate.take_leftover());
+        gate.landed(true);
+        wait.await.unwrap();
+        assert!(gate.take_leftover());
+        assert!(!gate.take_leftover());
+        // Nothing jumped: what Soloist prepared is still right.
+        gate.shut(false);
+        gate.reset();
+        assert!(!gate.take_leftover());
     }
 
     #[tokio::test]

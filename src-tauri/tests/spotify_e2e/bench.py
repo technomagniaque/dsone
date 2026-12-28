@@ -92,9 +92,10 @@ class Bench:
         shutil.copy(self.dir / "tools/fake_sound", b / "fake_sound")
         os.chmod(b / "soloist", 0o700)
 
-    def spawn(self, name, *args):
+    def spawn(self, name, *args, output=None):
         log = open(self.dir / f"{name}.txt", "ab")
-        p = subprocess.Popen(args, env=self.env, stdout=log, stderr=log, start_new_session=True)
+        out = open(output, "ab") if output else log
+        p = subprocess.Popen(args, env=self.env, stdout=out, stderr=log, start_new_session=True)
         self.processes.append(p)
         return p
 
@@ -274,10 +275,12 @@ class Desktop(Card):
         self.path = bench.dir / f"desktop-{time.monotonic_ns()}.raw"
         self.path.touch()
         self.seen = [(now(), 0)]
+        # Through its standard output: with --raw, PipeWire 1.4 writes there even
+        # when it is given a file.
         self.process = bench.spawn(
             "pw-record", "pw-record", "--raw", "--target", "desktop", "-P",
             "{ stream.capture.sink=true }", "--format", "s32", "--rate", str(bench.rate),
-            "--channels", "2", str(self.path))
+            "--channels", "2", "-", output=self.path)
         threading.Thread(target=self.watch, daemon=True).start()
 
     def watch(self):
