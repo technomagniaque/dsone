@@ -12,8 +12,8 @@
 //! audio exactly; samples that are not exact 24-bit values are counted, so the
 //! interface can say so instead of assuming.
 
-use std::cell::Cell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
@@ -55,6 +55,9 @@ struct Shared {
     reading: AtomicBool,
     /// A triggered cycle has not come back through `process` yet.
     in_cycle: AtomicBool,
+    /// Soloist fills its buffers outside the cycle, as PipeWire says of the link
+    /// between the two: each cycle hands over what the one before asked for.
+    one_late: AtomicBool,
     closing: AtomicBool,
     /// The PipeWire side is gone (server restarted, or an error).
     dead: AtomicBool,
@@ -77,6 +80,13 @@ pub struct BridgeStats {
 }
 
 impl Shared {
+    /// A cycle came back. False when what it carries was prepared before a
+    /// jump, thus belongs to the old track.
+    fn cycle_is_current(&self) -> bool {
+        let leftover = self.gate.take_leftover();
+        !(leftover && self.one_late.load(SeqCst))
+    }
+
     /// Append interleaved stereo `f32` frames, converted to 24-bit integers.
     fn push(&self, input: &[u8]) {
         // The end of a cycle started before a jump: the old track.
@@ -131,12 +141,19 @@ impl Shared {
         let mut q = self.queue.lock().unwrap_or_else(|p| p.into_inner());
         q.clear();
         let me = self.reader.fetch_add(1, SeqCst) + 1;
+        self.reading.store(true, SeqCst);
         self.filled.notify_all();
         me
     }
 
-    fn clear(&self) {
-        self.queue.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    /// Stops the card, unless a newer reader has it. Same lock as `new_reader`:
+    /// a reader that leaves must not stop the one that arrives meanwhile.
+    fn reader_left(&self, me: u64) {
+        let mut q = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+        if self.reader.load(SeqCst) == me {
+            self.reading.store(false, SeqCst);
+            q.clear();
+        }
     }
 
     /// `since_last`: time since the last cycle was triggered. A cycle whose
@@ -176,6 +193,9 @@ fn wav_header() -> Vec<u8> {
     h
 }
 
+const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: audio/x-wav\r\n\
+    Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+
 fn serve(mut c: TcpStream, path: &str, s: &Shared) -> std::io::Result<()> {
     c.set_nodelay(true)?;
     c.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -204,18 +224,15 @@ fn serve(mut c: TcpStream, path: &str, s: &Shared) -> std::io::Result<()> {
             b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
     }
-    c.write_all(
-        b"HTTP/1.1 200 OK\r\nContent-Type: audio/x-wav\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-    )?;
     if method == "HEAD" {
-        return Ok(());
+        return c.write_all(OK);
     }
     // The newest reader wins: a rebuilt pipeline connects before the old one
-    // has let go.
+    // has let go. Counted before the answer, which lets the next one connect.
     let me = s.new_reader();
-    s.reading.store(true, SeqCst);
     s.gate.reader_arrived();
     let result = (|| {
+        c.write_all(OK)?;
         c.write_all(&wav_header())?;
         let mut block = Vec::new();
         let mut sent = pace.as_ref().map_or(0, |p| p.taken());
@@ -233,10 +250,7 @@ fn serve(mut c: TcpStream, path: &str, s: &Shared) -> std::io::Result<()> {
         }
         Ok(())
     })();
-    if s.reader.load(SeqCst) == me {
-        s.reading.store(false, SeqCst);
-        s.clear();
-    }
+    s.reader_left(me);
     result
 }
 
@@ -446,13 +460,16 @@ fn run_graph(
             }
         })
         .process(|stream, shared| {
+            let current = shared.cycle_is_current();
             while let Some(mut buffer) = stream.dequeue_buffer() {
                 if let Some(d) = buffer.datas_mut().first_mut() {
                     // An "empty" block means the source was not ready and
                     // PipeWire put silence in its place. The reader sets the
                     // pace, so wait for the real data rather than adding a
                     // 23 ms hole.
-                    if d.chunk().as_raw().flags & spa::sys::SPA_CHUNK_FLAG_EMPTY as i32 != 0 {
+                    let empty =
+                        d.chunk().as_raw().flags & spa::sys::SPA_CHUNK_FLAG_EMPTY as i32 != 0;
+                    if empty || !current {
                         continue;
                     }
                     let (at, len) = (d.chunk().offset() as usize, d.chunk().size() as usize);
@@ -492,6 +509,47 @@ fn run_graph(
             &mut params,
         )
         .map_err(err("connect"))?;
+
+    // Whoever plays to this node, and whether it is one cycle late.
+    let registry = Rc::new(core.get_registry_rc().map_err(err("registry"))?);
+    let links = Rc::new(RefCell::new(HashMap::new()));
+    let _registry_listener = registry
+        .add_listener_local()
+        .global({
+            let (registry, stream) = (Rc::downgrade(&registry), stream.clone());
+            let (links, shared) = (Rc::clone(&links), Arc::clone(shared));
+            move |global| {
+                let ours = global.type_ == pw::types::ObjectType::Link
+                    && global
+                        .props
+                        .and_then(|p| p.get("link.input.node"))
+                        .is_some_and(|id| id.parse() == Ok(stream.node_id()));
+                let Some(registry) = registry.upgrade().filter(|_| ours) else {
+                    return;
+                };
+                let link: pw::link::Link = match registry.bind(global) {
+                    Ok(link) => link,
+                    Err(e) => return log::warn!("[spotify] link not readable: {e}"),
+                };
+                let shared = Arc::clone(&shared);
+                let listener = link
+                    .add_listener_local()
+                    .info(move |info| {
+                        if let Some(late) = info.props().and_then(|p| p.get("link.async")) {
+                            shared.one_late.store(late == "true", SeqCst);
+                        }
+                    })
+                    .register();
+                links.borrow_mut().insert(global.id, (listener, link));
+            }
+        })
+        .global_remove({
+            let links = Rc::clone(&links);
+            move |id| {
+                links.borrow_mut().remove(&id);
+            }
+        })
+        .register();
 
     // The clock: one cycle, only when the reader made room.
     let timer = main_loop.loop_().add_timer({
@@ -623,6 +681,18 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_that_was_replaced_leaves_the_card_running() {
+        let s = Shared::default();
+        let (old, new) = (s.new_reader(), s.new_reader());
+        s.push(&f32_frames(&[0.5, 0.5]));
+        s.reader_left(old);
+        assert!(s.wants_cycle(None));
+        assert!(!s.queue.lock().unwrap().is_empty());
+        s.reader_left(new);
+        assert!(!s.wants_cycle(None));
+    }
+
+    #[test]
     fn nothing_of_the_old_track_passes_during_a_jump() {
         let s = Shared::default();
         s.reading.store(true, SeqCst);
@@ -630,6 +700,19 @@ mod tests {
         assert!(!s.wants_cycle(None));
         s.push(&f32_frames(&[0.5, 0.5]));
         assert!(s.queue.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_block_prepared_before_a_jump_is_dropped() {
+        for (one_late, expected) in [(true, [false, true]), (false, [true, true])] {
+            let s = Shared::default();
+            s.one_late.store(one_late, SeqCst);
+            assert!(s.cycle_is_current());
+            let ticket = s.gate.shut(false);
+            s.gate.landed(true);
+            s.gate.open_when_done(ticket).await;
+            assert_eq!([s.cycle_is_current(), s.cycle_is_current()], expected);
+        }
     }
 
     #[test]
@@ -669,6 +752,20 @@ mod tests {
         c.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
         assert!(!shared.reading.load(SeqCst));
+    }
+
+    #[test]
+    fn a_reader_counts_as_soon_as_it_is_answered() {
+        // Counted later, two readers answered in turn could swap places, and
+        // the older one would keep the stream.
+        let shared = Arc::new(Shared::default());
+        let addr = server(&shared);
+        for n in 1..=2000 {
+            let mut c = get(addr, "/secret/live.wav");
+            c.read_exact(&mut [0u8; 12]).unwrap();
+            assert_eq!(shared.reader.load(SeqCst), n);
+            assert!(shared.reading.load(SeqCst));
+        }
     }
 
     #[test]
